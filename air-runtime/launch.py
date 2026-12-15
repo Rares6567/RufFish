@@ -47,6 +47,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('descriptor', type=Path, help='AIR application descriptor XML')
     parser.add_argument('--binary', type=Path, help='a locally built ruffle_desktop executable')
+    parser.add_argument('--quality', choices=['low', 'medium', 'high'], default='low',
+                        help='initial rendering quality (default: low to reduce GPU memory use)')
+    parser.add_argument('--graphics', choices=['vulkan', 'gl'], help='preferred graphics backend')
+    parser.add_argument('--power', choices=['low', 'high'], help='preferred GPU power profile')
     parser.add_argument('--offline', action='store_true', help='disable network access and keep app state in memory')
     parser.add_argument('--check', action='store_true', help='validate the descriptor and executable without launching')
     args = parser.parse_args()
@@ -63,7 +67,12 @@ def main():
         print(f'AIR runtime: {binary}\nApplication: {movie}', flush=True)
         if args.check:
             return 0
-        command = [str(binary), '--player-runtime', 'air', '--gamemode', 'off', *dimensions]
+        command = [str(binary), '--player-runtime', 'air', '--gamemode', 'off',
+                   '--quality', args.quality, *dimensions]
+        if args.graphics:
+            command.extend(['--graphics', args.graphics])
+        if args.power:
+            command.extend(['--power', args.power])
         if args.offline:
             unshare = shutil.which('unshare')
             if unshare is None:
