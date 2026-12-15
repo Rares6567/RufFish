@@ -17,8 +17,78 @@ AIR_NAMESPACE = 'http://ns.adobe.com/air/application/'
 FISHAO_2_14_1_SWF = '00630e75dd122baf13382beb5f391c02fc3bca0e2829ea7e03c3cfd4c32423c9'
 
 
-def descriptor_options(descriptor):
+def last_app_file():
+    config_home = Path(os.environ.get('XDG_CONFIG_HOME') or (Path.home() / '.config'))
+    return config_home / 'ruffle-air' / 'last-app.txt'
+
+
+def load_last_descriptor():
+    path = last_app_file()
+    if not path.is_file():
+        return None
+    saved = path.read_text(encoding='utf-8').strip()
+    if not saved:
+        return None
+    candidate = Path(saved)
+    return candidate if candidate.is_file() else None
+
+
+def save_last_descriptor(descriptor):
+    path = last_app_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(str(descriptor) + '\n', encoding='utf-8')
+
+
+def pick_descriptor():
+    zenity = shutil.which('zenity')
+    if zenity:
+        result = subprocess.run(
+            [zenity, '--file-selection', '--title=Select AIR application.xml',
+             '--file-filter=AIR descriptor (application.xml *.xml) | application.xml *.xml'],
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return Path(result.stdout.strip())
+        raise ValueError('No AIR descriptor selected.')
+    kdialog = shutil.which('kdialog')
+    if kdialog:
+        result = subprocess.run(
+            [kdialog, '--getopenfilename', str(Path.home()),
+             'application.xml *.xml | AIR descriptor'],
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return Path(result.stdout.strip())
+        raise ValueError('No AIR descriptor selected.')
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        selected = filedialog.askopenfilename(
+            title='Select AIR application.xml',
+            filetypes=[('AIR descriptor', 'application.xml *.xml'), ('All files', '*.*')],
+        )
+        root.destroy()
+        if selected:
+            return Path(selected)
+        raise ValueError('No AIR descriptor selected.')
+    except ImportError as error:
+        raise ValueError('Pass an AIR application.xml path or install zenity/kdialog.') from error
+
+
+def resolve_descriptor(descriptor):
     descriptor = descriptor.resolve(strict=True)
+    if descriptor.is_dir():
+        for candidate in (descriptor / 'META-INF/AIR/application.xml', descriptor / 'application.xml'):
+            if candidate.is_file():
+                return candidate.resolve(strict=True)
+        raise ValueError(f'No application.xml found in {descriptor}.')
+    return descriptor
+
+
+def descriptor_options(descriptor):
+    descriptor = resolve_descriptor(descriptor)
     app = ET.parse(descriptor).getroot()
     if not app.tag.startswith('{' + AIR_NAMESPACE) or not app.tag.endswith('}application'):
         raise ValueError('Expected an AIR application descriptor.')
@@ -52,7 +122,9 @@ def descriptor_options(descriptor):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('descriptor', type=Path, help='AIR application descriptor XML')
+    parser.add_argument('descriptor', nargs='?', type=Path,
+                        help='AIR application descriptor XML (or app directory); remembered after first launch')
+    parser.add_argument('--pick', action='store_true', help='prompt to pick a new AIR application.xml')
     parser.add_argument('--binary', type=Path, help='a locally built ruffle_desktop executable')
     parser.add_argument('--quality', choices=['low', 'medium', 'high'], default='high',
                         help='initial rendering quality (default: high)')
@@ -62,7 +134,13 @@ def main():
     parser.add_argument('--check', action='store_true', help='validate the descriptor and executable without launching')
     args = parser.parse_args()
     try:
-        movie, descriptor_args = descriptor_options(args.descriptor)
+        descriptor = args.descriptor
+        if args.pick or descriptor is None:
+            descriptor = None if args.pick else load_last_descriptor()
+            if descriptor is None:
+                descriptor = pick_descriptor()
+        descriptor = resolve_descriptor(descriptor)
+        movie, descriptor_args = descriptor_options(descriptor)
         binary = args.binary
         if binary is None:
             binary = ROOT / 'target/release/ruffle_desktop'
@@ -74,6 +152,8 @@ def main():
         print(f'AIR runtime: {binary}\nApplication: {movie}', flush=True)
         if args.check:
             return 0
+        if not args.offline:
+            save_last_descriptor(descriptor)
         command = [str(binary), '--player-runtime', 'air', '--gamemode', 'off',
                    '--quality', args.quality, *descriptor_args]
         if args.graphics:
