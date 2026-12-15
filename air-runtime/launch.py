@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 AIR_NAMESPACE = 'http://ns.adobe.com/air/application/'
 # This build uses symbol 8190 exclusively for handPoint and ropePoint guides.
-FISHAO_ROD_GUIDE_SWF = '00630e75dd122baf13382beb5f391c02fc3bca0e2829ea7e03c3cfd4c32423c9'
+FISHAO_2_14_1_SWF = '00630e75dd122baf13382beb5f391c02fc3bca0e2829ea7e03c3cfd4c32423c9'
 
 
 def descriptor_options(descriptor):
@@ -45,8 +45,8 @@ def descriptor_options(descriptor):
             options.extend(['--' + key, str(size)])
     if app.findtext('{*}id') == 'net.fishao.game' and app.findtext('{*}versionNumber') == '2.14.1':
         with movie.open('rb') as stream:
-            if hashlib.file_digest(stream, 'sha256').hexdigest() == FISHAO_ROD_GUIDE_SWF:
-                options.extend(['--hide-root-symbol', '8190'])
+            if hashlib.file_digest(stream, 'sha256').hexdigest() == FISHAO_2_14_1_SWF:
+                options.extend(['--hide-root-symbol', '8190', '--local-hit-test-overlay', 'lakeCells'])
     return movie, options
 
 

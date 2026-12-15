@@ -53,7 +53,7 @@ use crate::orphan_manager::OrphanManager;
 use crate::prelude::*;
 use crate::socket::Sockets;
 use crate::streams::StreamManager;
-use crate::string::{AvmString, AvmStringInterner, StringContext};
+use crate::string::{AvmString, AvmStringInterner, StringContext, WString};
 use crate::stub::StubCollection;
 use crate::system_properties::SystemProperties;
 use crate::tag_utils::{SwfMovie, SwfMovieData};
@@ -348,6 +348,7 @@ pub struct Player {
 
     transform_stack: TransformStack,
     hidden_root_symbol: Option<swf::CharacterId>,
+    local_hit_test_overlay: Option<WString>,
 
     rng: AvmRng,
 
@@ -2058,6 +2059,7 @@ impl Player {
                 is_offscreen: false,
                 use_bitmap_cache: true,
                 hidden_root_symbol: this.hidden_root_symbol.map(|id| (gc_root.root_swf, id)),
+                local_hit_test_overlay: this.local_hit_test_overlay.as_deref(),
                 stage,
             };
 
@@ -2268,6 +2270,7 @@ impl Player {
                 player_mode: this.player_mode,
                 allow_networking: this.allow_networking,
                 root_swf,
+                local_hit_test_overlay: this.local_hit_test_overlay.as_deref(),
                 library,
                 rng: &mut this.rng,
                 renderer: this.renderer.deref_mut(),
@@ -2614,6 +2617,7 @@ pub struct PlayerBuilder {
     player_mode: PlayerMode,
     quality: StageQuality,
     hidden_root_symbol: Option<swf::CharacterId>,
+    local_hit_test_overlay: Option<WString>,
     page_url: Option<String>,
     frame_rate: Option<f64>,
     external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
@@ -2674,6 +2678,7 @@ impl PlayerBuilder {
             player_mode: PlayerMode::default(),
             quality: StageQuality::High,
             hidden_root_symbol: None,
+            local_hit_test_overlay: None,
             page_url: None,
             frame_rate: None,
             external_interface_provider: None,
@@ -2837,6 +2842,12 @@ impl PlayerBuilder {
     /// Suppress one root-movie symbol in the displayed frame.
     pub fn with_hidden_root_symbol(mut self, symbol: Option<swf::CharacterId>) -> Self {
         self.hidden_root_symbol = symbol;
+        self
+    }
+
+    /// Hide a named overlay from the displayed frame and hit-test it in local space.
+    pub fn with_local_hit_test_overlay(mut self, name: Option<&str>) -> Self {
+        self.local_hit_test_overlay = name.map(WString::from_utf8);
         self
     }
 
@@ -3082,6 +3093,7 @@ impl PlayerBuilder {
                 page_url: self.page_url.clone(),
                 transform_stack: TransformStack::new(),
                 hidden_root_symbol: self.hidden_root_symbol,
+                local_hit_test_overlay: self.local_hit_test_overlay,
                 instance_counter: 0,
                 player_version,
                 player_runtime: self.player_runtime,

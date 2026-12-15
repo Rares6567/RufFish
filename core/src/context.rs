@@ -35,7 +35,7 @@ use crate::prelude::*;
 use crate::socket::Sockets;
 use crate::streams::StreamManager;
 use crate::string::HasStringContext;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmString, StringContext, WStr};
 use crate::stub::StubCollection;
 use crate::system_properties::SystemProperties;
 use crate::tag_utils::{SwfMovie, SwfMovieData, SwfSlice};
@@ -96,6 +96,9 @@ pub struct UpdateContext<'gc> {
 
     /// The root SWF file.
     pub root_swf: &'gc mut SwfMovie<'gc>,
+
+    /// Name of the overlay whose hit tests use container-local coordinates.
+    pub local_hit_test_overlay: Option<&'gc WStr>,
 
     /// The audio backend, used by display objects and AVM to play audio.
     pub audio: &'gc mut dyn AudioBackend,
@@ -603,6 +606,9 @@ pub struct RenderContext<'a, 'gc> {
 
     /// A root-movie symbol suppressed only from the displayed frame.
     pub hidden_root_symbol: Option<(SwfMovie<'gc>, swf::CharacterId)>,
+
+    /// Hide the hit-test overlay from the displayed frame.
+    pub local_hit_test_overlay: Option<&'a WStr>,
 
     /// The current player's stage (including all loaded levels)
     pub stage: Stage<'gc>,

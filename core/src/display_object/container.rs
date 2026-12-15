@@ -546,7 +546,10 @@ pub trait TDisplayObjectContainer<'gc>:
                 || (child.visible()
                     && !context
                         .hidden_root_symbol
-                        .is_some_and(|(movie, id)| child.id() == id && child.movie() == movie))
+                        .is_some_and(|(movie, id)| child.id() == id && child.movie() == movie)
+                    && !context.local_hit_test_overlay.is_some_and(|name| {
+                        child.name().is_some_and(|child| child.as_wstr() == name)
+                    }))
             {
                 // Either a normal visible child, or a descendant of a mask object
                 // that we're drawing. The 'visible' flag is ignored for all descendants

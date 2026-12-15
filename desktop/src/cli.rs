@@ -199,6 +199,10 @@ pub struct Opt {
     #[clap(long)]
     pub hide_root_symbol: Option<u16>,
 
+    /// Hide this named overlay on screen and use container-local coordinates for its hit tests.
+    #[clap(long)]
+    pub local_hit_test_overlay: Option<String>,
+
     /// Set and lock the player's frame rate, overriding the movie's frame rate.
     #[clap(long)]
     pub frame_rate: Option<f64>,

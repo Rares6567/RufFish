@@ -143,10 +143,25 @@ pub fn run_inner_goto_frame<'gc>(
 
     // Note - we do *not* call `enter_frame` or dispatch an `enterFrame` event
 
+    let mut initial_tree = DisplayObject::from(initial_clip);
+    while let Some(parent) = initial_tree.parent() {
+        initial_tree = parent;
+    }
+    let mut construct_detached_clip = initial_tree.as_stage().is_none();
+
     *context.frame_phase = FramePhase::Construct;
     OrphanManager::each_orphan_obj(context, |orphan, context| {
+        if DisplayObject::ptr_eq(orphan, initial_tree) {
+            construct_detached_clip = false;
+        }
         orphan.construct_frame(context);
     });
+    if construct_detached_clip {
+        // A clip can still be parented to a timeline object that has been
+        // removed from the orphan list. An explicit goto must construct the
+        // target's new children before ActionScript resumes.
+        initial_clip.construct_frame(context);
+    }
     stage.construct_frame(context);
     broadcast_frame_constructed(context);
 
@@ -155,6 +170,9 @@ pub fn run_inner_goto_frame<'gc>(
     OrphanManager::each_orphan_obj(context, |orphan, context| {
         orphan.run_frame_scripts(context);
     });
+    if construct_detached_clip {
+        initial_clip.run_frame_scripts(context);
+    }
 
     for child in removed_frame_scripts {
         child.run_frame_scripts(context);

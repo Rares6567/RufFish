@@ -91,6 +91,7 @@ async def exercise(binary, movie, work, env):
             child_env = dict(env, SSL_CERT_FILE=str(cert)) if mode == 'trusted' else env
             process = await asyncio.create_subprocess_exec(
                 str(binary), '--player-runtime', 'air', '--tcp-connections', 'deny',
+                '--local-hit-test-overlay', 'lakeCells',
                 '--gamemode', 'off', '--storage', 'disk', '--config', str(work / 'config'),
                 '--cache-directory', str(work / 'cache'), '--save-directory', str(work / 'save'),
                 '-P', f'port={port}', '-P', f'mode={mode}', '-P', f'scheme={scheme}',

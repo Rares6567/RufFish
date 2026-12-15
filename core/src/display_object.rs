@@ -1104,6 +1104,7 @@ pub fn render_base<'gc>(
                 is_offscreen: true,
                 use_bitmap_cache: true,
                 hidden_root_symbol: context.hidden_root_symbol,
+                local_hit_test_overlay: context.local_hit_test_overlay,
                 stage: context.stage,
             };
             this.render_self(&mut offscreen_context);

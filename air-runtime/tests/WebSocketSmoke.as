@@ -11,6 +11,7 @@ package {
     import flash.filesystem.FileMode;
     import flash.filesystem.FileStream;
     import flash.geom.Point;
+    import flash.geom.Rectangle;
     import flash.net.SharedObject;
     import flash.net.SharedObjectFlushStatus;
     import flash.net.URLLoader;
@@ -32,6 +33,7 @@ package {
             }
             checkApplicationStorage();
             checkNestedHitTest();
+            checkScrolledOverlayHitTest();
             var textField:TextField = new TextField();
             if (!textField.mouseWheelEnabled) {
                 throw new Error("Mouse-wheel scrolling must default to enabled");
@@ -203,6 +205,30 @@ package {
                 throw new Error("Unexpected result from nested hit testing in stage coordinates");
             }
             removeChild(layer);
+        }
+
+        private function checkScrolledOverlayHitTest():void {
+            var camera:Sprite = new Sprite();
+            camera.x = 40;
+            camera.scrollRect = new Rectangle(140, 0, 100, 100);
+            var overlay:Sprite = new Sprite();
+            overlay.name = "lakeCells";
+            var cell:Sprite = new Sprite();
+            cell.x = 140;
+            var shape:Shape = new Shape();
+            shape.graphics.beginFill(0);
+            shape.graphics.drawRect(0, 0, 20, 20);
+            shape.graphics.endFill();
+            cell.addChild(shape);
+            overlay.addChild(cell);
+            camera.addChild(overlay);
+            addChild(camera);
+            if (overlay.getObjectsUnderPoint(new Point(150, 10)).pop() !== shape ||
+                overlay.getObjectsUnderPoint(new Point(50, 10)).length != 0 ||
+                overlay.getObjectsUnderPoint(new Point(180, 10)).length != 0) {
+                throw new Error("The overlay picked the wrong cell in a scrolled map");
+            }
+            removeChild(camera);
         }
     }
 }

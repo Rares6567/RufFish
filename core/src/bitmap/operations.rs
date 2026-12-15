@@ -1483,6 +1483,7 @@ pub fn draw<'gc>(
         is_offscreen: true,
         use_bitmap_cache: false,
         hidden_root_symbol: None,
+        local_hit_test_overlay: None,
         stage: context.stage,
     };
 

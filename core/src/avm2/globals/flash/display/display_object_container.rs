@@ -551,8 +551,22 @@ pub fn get_objects_under_point<'gc>(
         y: Twips::from_pixels(y),
     };
 
+    let container = thisobj.as_display_object().unwrap();
+    let point = if activation
+        .context
+        .local_hit_test_overlay
+        .is_some_and(|name| {
+            container
+                .name()
+                .is_some_and(|container| container.as_wstr() == name)
+        }) {
+        container.local_to_global(point)
+    } else {
+        point
+    };
+
     let mut under_point = Vec::new();
-    let mut children = vec![thisobj.as_display_object().unwrap()];
+    let mut children = vec![container];
     let options =
         HitTestOptions::SKIP_MASK | HitTestOptions::SKIP_INVISIBLE | HitTestOptions::SKIP_CHILDREN;
 
