@@ -29,6 +29,10 @@ impl StorageBackend for MemoryStorageBackend {
         self.map.get(name).cloned()
     }
 
+    fn get_size(&self, name: &str) -> Option<usize> {
+        self.map.get(name).map(Vec::len)
+    }
+
     fn put(&mut self, name: &str, value: &[u8]) -> bool {
         self.map.insert(name.into(), value.to_vec());
         true

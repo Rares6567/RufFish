@@ -76,6 +76,7 @@ mod textformat_object;
 mod texture_object;
 mod vector_object;
 mod vertex_buffer_3d_object;
+mod web_socket_object;
 mod worker_domain_object;
 mod worker_object;
 mod xml_list_object;
@@ -187,6 +188,9 @@ pub use crate::avm2::object::vector_object::{VectorObject, VectorObjectWeak, vec
 pub use crate::avm2::object::vertex_buffer_3d_object::{
     VertexBuffer3DObject, VertexBuffer3DObjectWeak,
 };
+pub use crate::avm2::object::web_socket_object::{
+    WebSocketObject, WebSocketObjectWeak, web_socket_allocator,
+};
 pub use crate::avm2::object::worker_domain_object::{WorkerDomainObject, WorkerDomainObjectWeak};
 pub use crate::avm2::object::worker_object::{WorkerObject, WorkerObjectWeak};
 pub use crate::avm2::object::xml_list_object::{
@@ -239,6 +243,7 @@ use crate::font::Font;
         ResponderObject(ResponderObject<'gc>),
         ShaderDataObject(ShaderDataObject<'gc>),
         SocketObject(SocketObject<'gc>),
+        WebSocketObject(WebSocketObject<'gc>),
         FileReferenceObject(FileReferenceObject<'gc>),
         ContentElementObject(ContentElementObject<'gc>),
         ElementFormatObject(ElementFormatObject<'gc>),
@@ -816,6 +821,7 @@ impl<'gc> Object<'gc> {
         pub fn as_responder for ResponderObject;
         pub fn as_net_connection for NetConnectionObject;
         pub fn as_socket for SocketObject;
+        pub fn as_web_socket for WebSocketObject;
         pub fn as_local_connection_object for LocalConnectionObject;
         pub fn as_file_reference for FileReferenceObject;
         pub fn as_shared_object for SharedObjectObject;
@@ -1017,6 +1023,7 @@ define_weak_enum! {
         ResponderObject(ResponderObjectWeak<'gc>),
         ShaderDataObject(ShaderDataObjectWeak<'gc>),
         SocketObject(SocketObjectWeak<'gc>),
+        WebSocketObject(WebSocketObjectWeak<'gc>),
         FileReferenceObject(FileReferenceObjectWeak<'gc>),
         ContentElementObject(ContentElementObjectWeak<'gc>),
         ElementFormatObject(ElementFormatObjectWeak<'gc>),

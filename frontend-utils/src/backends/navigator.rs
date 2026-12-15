@@ -1,4 +1,5 @@
 mod fetch;
+mod websocket;
 
 use crate::backends::navigator::fetch::{Response, ResponseBody};
 use crate::content::PlayingContent;
@@ -13,6 +14,7 @@ use ruffle_core::backend::navigator::{
 use ruffle_core::indexmap::IndexMap;
 use ruffle_core::loader::Error;
 use ruffle_core::socket::{ConnectionState, SocketAction, SocketHandle};
+use ruffle_core::websocket::{WebSocketCommand, WebSocketEvent};
 use std::collections::HashSet;
 use std::fs::File;
 use std::future::Future;
@@ -298,6 +300,43 @@ impl<F: FutureSpawner<Error> + 'static, I: NavigatorInterface> NavigatorBackend
             tracing::error!("Url::set_scheme failed on: {}", url);
         }
         url
+    }
+
+    fn connect_websocket(
+        &mut self,
+        url: Url,
+        protocols: Vec<String>,
+        commands: Receiver<WebSocketCommand>,
+        events: Sender<WebSocketEvent>,
+    ) {
+        let Some(host) = url.host_str().map(str::to_owned) else {
+            return;
+        };
+        let port = url
+            .port()
+            .unwrap_or(if url.scheme() == "wss" { 443 } else { 80 });
+        let allowed = self.socket_allowed.contains(&format!("{host}:{port}"));
+        let mode = self.socket_mode;
+        let interface = self.interface.clone();
+        tokio::spawn(async move {
+            let approved = match (allowed, mode) {
+                (true, _) | (false, SocketMode::Allow) => true,
+                (false, SocketMode::Deny) => false,
+                (false, SocketMode::Ask) => tokio::select! {
+                    _ = events.closed() => return,
+                    allowed = interface.confirm_socket(&host, port) => allowed,
+                },
+            };
+            if approved {
+                websocket::run(url, protocols, commands, events).await;
+            } else {
+                let _ = events
+                    .send(WebSocketEvent::SecurityError(
+                        "WebSocket denied by the socket policy.",
+                    ))
+                    .await;
+            }
+        });
     }
 
     fn connect_socket(

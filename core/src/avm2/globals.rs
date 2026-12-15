@@ -13,6 +13,7 @@ use gc_arena::Collect;
 use swf::TagCode;
 
 mod __ruffle__;
+mod air;
 mod array;
 mod avmplus;
 mod boolean;

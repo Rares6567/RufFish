@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Read an AIR descriptor and open its original SWF in this Linux runtime."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+AIR_NAMESPACE = 'http://ns.adobe.com/air/application/'
+
+
+def descriptor_options(descriptor):
+    descriptor = descriptor.resolve(strict=True)
+    app = ET.parse(descriptor).getroot()
+    if not app.tag.startswith('{' + AIR_NAMESPACE) or not app.tag.endswith('}application'):
+        raise ValueError('Expected an AIR application descriptor.')
+    root = descriptor.parent
+    if root.name == 'AIR' and root.parent.name == 'META-INF':
+        root = root.parent.parent
+    content = (app.findtext('{*}initialWindow/{*}content') or '').strip()
+    if not content:
+        raise ValueError('The AIR descriptor has no initial window content.')
+    movie = (root / content).resolve(strict=True)
+    if not movie.is_relative_to(root) or not movie.is_file():
+        raise ValueError('The SWF must be an existing file inside the application directory.')
+    with movie.open('rb') as stream:
+        header = stream.read(8)
+    if len(header) != 8 or header[:3] not in (b'CWS', b'FWS', b'ZWS'):
+        raise ValueError('The AIR descriptor must point to a SWF file.')
+    dimensions = []
+    for key in ('width', 'height'):
+        value = app.findtext('{*}initialWindow/{*}' + key)
+        if value is not None:
+            size = int(value)
+            if not 1 <= size <= 8192:
+                raise ValueError(f'Unsupported window {key}: {value}.')
+            dimensions.extend(['--' + key, str(size)])
+    return movie, dimensions
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('descriptor', type=Path, help='AIR application descriptor XML')
+    parser.add_argument('--binary', type=Path, help='a locally built ruffle_desktop executable')
+    parser.add_argument('--offline', action='store_true', help='disable network access and keep app state in memory')
+    parser.add_argument('--check', action='store_true', help='validate the descriptor and executable without launching')
+    args = parser.parse_args()
+    try:
+        movie, dimensions = descriptor_options(args.descriptor)
+        binary = args.binary
+        if binary is None:
+            binary = ROOT / 'target/release/ruffle_desktop'
+            if not binary.is_file():
+                binary = ROOT / 'target/debug/ruffle_desktop'
+        binary = binary.resolve(strict=True)
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise ValueError(f'Invalid runtime executable: {binary}')
+        print(f'AIR runtime: {binary}\nApplication: {movie}', flush=True)
+        if args.check:
+            return 0
+        command = [str(binary), '--player-runtime', 'air', '--gamemode', 'off', *dimensions]
+        if args.offline:
+            unshare = shutil.which('unshare')
+            if unshare is None:
+                raise ValueError('Offline mode needs Linux unshare.')
+            with tempfile.TemporaryDirectory(prefix='ruffle-air-') as state:
+                options = ['--storage', 'memory', '--tcp-connections', 'deny', '--open-url-mode', 'deny',
+                           '--filesystem-access-mode', 'deny', '--config', state + '/config',
+                           '--cache-directory', state + '/cache', '--save-directory', state + '/save']
+                return subprocess.run([unshare, '-Urn', '--', *command, *options, str(movie)]).returncode
+        os.execv(binary, [*command, '--tcp-connections', 'ask', str(movie)])
+    except (OSError, ValueError, ET.ParseError) as error:
+        print(f'Launch AIR: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,6 +1,8 @@
 package flash.events {
     public class SecurityErrorEvent extends ErrorEvent {
         public static const SECURITY_ERROR:String = "securityError";
+        [API("729")]
+        public static const CERTIFICATE_ERROR:String = "certificateError";
 
         public function SecurityErrorEvent(
             type:String,

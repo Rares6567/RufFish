@@ -42,6 +42,15 @@ impl DiskStorageBackend {
 }
 
 impl StorageBackend for DiskStorageBackend {
+    fn get_size(&self, name: &str) -> Option<usize> {
+        let path = self.get_shared_object_path(name)?;
+        let metadata = fs::metadata(path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        usize::try_from(metadata.len()).ok()
+    }
+
     fn get(&self, name: &str) -> Option<Vec<u8>> {
         let path = self.get_shared_object_path(name)?;
         match std::fs::read(path) {

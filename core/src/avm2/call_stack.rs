@@ -1,6 +1,8 @@
+use crate::avm2::domain::Domain;
 use crate::avm2::function::display_function;
 use crate::avm2::method::Method;
 use crate::string::WString;
+use crate::tag_utils::SwfMovie;
 use gc_arena::Collect;
 
 /// The maximum number of frames kept in a captured stack trace.
@@ -25,6 +27,18 @@ impl<'gc> CallStack<'gc> {
 
     pub fn pop(&mut self) {
         self.stack.pop();
+    }
+
+    /// Identify the ActionScript caller beneath native and bytecode builtins.
+    pub(crate) fn caller_movie_outside(
+        &self,
+        builtin_domain: Domain<'gc>,
+    ) -> Option<SwfMovie<'gc>> {
+        self.stack
+            .iter()
+            .rev()
+            .find(|method| method.translation_unit().domain() != builtin_domain)
+            .map(|method| method.owner_movie())
     }
 
     /// Returns a copy of this call stack, limited to its innermost frames.

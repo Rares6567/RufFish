@@ -1,0 +1,155 @@
+package {
+    import air.net.WebSocket;
+    import flash.display.Sprite;
+    import flash.data.EncryptedLocalStore;
+    import flash.events.Event;
+    import flash.events.IOErrorEvent;
+    import flash.events.SecurityErrorEvent;
+    import flash.events.WebSocketEvent;
+    import flash.filesystem.File;
+    import flash.filesystem.FileMode;
+    import flash.filesystem.FileStream;
+    import flash.net.URLLoader;
+    import flash.net.URLRequest;
+    import flash.net.dns.DNSResolver;
+    import flash.utils.ByteArray;
+
+    public class WebSocketSmoke extends Sprite {
+        private var socket:WebSocket = new WebSocket();
+        private var messages:uint = 0;
+        private var catalogs:uint = 0;
+        private var peerClosed:Boolean = false;
+        private const MESSAGE:String = "loopback snowman \u2603";
+
+        public function WebSocketSmoke() {
+            if (DNSResolver.isSupported || EncryptedLocalStore.isSupported) {
+                throw new Error("Advertised an unavailable AIR service");
+            }
+            checkApplicationStorage();
+            var params:Object = loaderInfo.parameters;
+            if (params.mode == "echo") {
+                for (var index:uint = 0; index < 12; index++) {
+                    loadCatalog(params.port, index);
+                }
+            } else {
+                catalogs = 12;
+            }
+            if (params.mode == "denied") {
+                socket.addEventListener(SecurityErrorEvent.SECURITY_ERROR, function (event:Event):void {
+                    trace("WEBSOCKET_SMOKE_DENIED_OK");
+                });
+                socket.addEventListener(Event.CONNECT, function (event:Event):void {
+                    throw new Error("Denied socket connected");
+                });
+            } else if (params.mode == "untrusted") {
+                socket.addEventListener(SecurityErrorEvent.CERTIFICATE_ERROR, function (event:Event):void {
+                    trace("WEBSOCKET_SMOKE_CERTIFICATE_OK");
+                });
+                socket.addEventListener(Event.CONNECT, function (event:Event):void {
+                    throw new Error("An untrusted TLS certificate was accepted");
+                });
+            } else {
+                socket.addEventListener(Event.CONNECT, connected);
+                socket.addEventListener(WebSocketEvent.DATA, received);
+                socket.addEventListener(Event.CLOSE, closed);
+            }
+            socket.addEventListener(IOErrorEvent.IO_ERROR, function (event:IOErrorEvent):void {
+                throw new Error(event.text);
+            });
+            socket.connect(params.scheme + "://127.0.0.1:" + params.port + "/echo", new <String>["air-test"]);
+        }
+
+        private function connected(event:Event):void {
+            if (socket.protocol != "air-test") {
+                throw new Error("Wrong WebSocket subprotocol: " + socket.protocol);
+            }
+            socket.sendMessage(WebSocket.fmtTEXT, MESSAGE);
+            var bytes:ByteArray = new ByteArray();
+            bytes.writeByte(0);
+            bytes.writeByte(255);
+            socket.sendMessage(WebSocket.fmtBINARY, bytes);
+        }
+
+        private function received(event:WebSocketEvent):void {
+            if (messages == 0) {
+                if (event.format != WebSocket.fmtTEXT || event.stringData != MESSAGE || event.data.position != 0) {
+                    throw new Error("Text payload did not round-trip");
+                }
+                if (event.clone().type != WebSocketEvent.DATA) {
+                    throw new Error("Cloned event lost its type");
+                }
+            } else if (messages == 1) {
+                if (event.format != WebSocket.fmtBINARY || event.stringData != null ||
+                    event.data.length != 2 || event.data.readUnsignedByte() != 0 || event.data.readUnsignedByte() != 255) {
+                    throw new Error("Binary payload did not round-trip");
+                }
+            } else {
+                throw new Error("Unexpected message");
+            }
+            messages++;
+        }
+
+        private function closed(event:Event):void {
+            if (messages != 2 || socket.closeReason != 4001) {
+                throw new Error("Unexpected close: " + messages + " messages, code " + socket.closeReason);
+            }
+            peerClosed = true;
+            maybeDone();
+        }
+
+        private function loadCatalog(port:String, index:uint):void {
+            var loader:URLLoader = new URLLoader();
+            loader.addEventListener(Event.COMPLETE, function (event:Event):void {
+                if (JSON.parse(loader.data).id != index) {
+                    throw new Error("Wrong catalog payload");
+                }
+                catalogs++;
+                maybeDone();
+            });
+            loader.addEventListener(IOErrorEvent.IO_ERROR, function (event:IOErrorEvent):void {
+                throw new Error(event.text);
+            });
+            loader.load(new URLRequest("http://127.0.0.1:" + port + "/data/" + index + ".json"));
+        }
+
+        private function maybeDone():void {
+            if (peerClosed && catalogs == 12) {
+                trace("WEBSOCKET_SMOKE_ECHO_OK");
+            }
+        }
+
+        private function checkApplicationStorage():void {
+            var directory:File = File.applicationStorageDirectory;
+            var active:File = directory.resolvePath("sample log.txt");
+            var rotated:File = directory.resolvePath("sample.old.txt");
+            var stream:FileStream = new FileStream();
+            stream.open(active, FileMode.WRITE);
+            stream.writeUTFBytes("initial");
+            stream.close();
+            stream.open(active, FileMode.APPEND);
+            stream.writeUTFBytes("+append");
+            stream.close();
+            if (!active.exists || active.size != 14) {
+                throw new Error("The application file was not saved");
+            }
+            active.moveTo(rotated, true);
+            if (active.exists || !rotated.exists) {
+                throw new Error("The application file was not moved");
+            }
+            stream.open(rotated, FileMode.READ);
+            if (stream.readUTFBytes(stream.bytesAvailable) != "initial+append") {
+                throw new Error("Application storage content was lost");
+            }
+            stream.close();
+            var rejected:Boolean = false;
+            try {
+                directory.resolvePath("../escape");
+            } catch (error:ArgumentError) {
+                rejected = true;
+            }
+            if (!rejected) {
+                throw new Error("Application storage allowed path traversal");
+            }
+        }
+    }
+}

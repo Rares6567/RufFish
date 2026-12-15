@@ -49,6 +49,7 @@ mod tessellation_cache;
 pub mod timer;
 mod types;
 mod vminterface;
+pub mod websocket;
 
 pub mod backend;
 pub mod compatibility_rules;

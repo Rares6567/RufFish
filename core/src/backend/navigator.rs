@@ -3,6 +3,7 @@
 use crate::loader::Error;
 use crate::socket::{ConnectionState, SocketAction, SocketHandle};
 use crate::string::WStr;
+use crate::websocket::{WebSocketCommand, WebSocketEvent};
 use async_channel::{Receiver, Sender};
 use encoding_rs::Encoding;
 use enumset::EnumSetType;
@@ -350,6 +351,19 @@ pub trait NavigatorBackend: Any {
         receiver: Receiver<Vec<u8>>,
         sender: Sender<SocketAction>,
     );
+
+    /// Open an AIR WebSocket using this frontend's network policy.
+    fn connect_websocket(
+        &mut self,
+        _url: Url,
+        _protocols: Vec<String>,
+        _commands: Receiver<WebSocketCommand>,
+        events: Sender<WebSocketEvent>,
+    ) {
+        let _ = events.try_send(WebSocketEvent::IoError(
+            "WebSocket transport is unavailable.",
+        ));
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

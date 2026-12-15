@@ -14,7 +14,7 @@ workspace = true
 default = ["native-tls"]
 cpal = ["dep:cpal", "dep:bytemuck", "ruffle_core/audio"]
 fs = []
-navigator = ["fs", "dep:async-io", "dep:tokio"]
+navigator = ["fs", "dep:async-io", "dep:tokio", "dep:tokio-tungstenite", "dep:futures"]
 ui = []
 freetype = ["ui", "dep:freetype-rs"]
 
@@ -24,8 +24,8 @@ freetype = ["ui", "dep:freetype-rs"]
 # - `rustls-tls`: for platforms without a usable native-tls (e.g. Android).
 #     No crypto provider is included: the app must install one (e.g. from `ring`)
 #     before building any reqwest client, otherwise reqwest panics.
-native-tls = ["reqwest/native-tls"]
-rustls-tls = ["reqwest/rustls-no-provider"]
+native-tls = ["reqwest/native-tls", "tokio-tungstenite?/native-tls"]
+rustls-tls = ["reqwest/rustls-no-provider", "tokio-tungstenite?/rustls-tls-native-roots"]
 
 [dependencies]
 toml_edit = { workspace = true, features = ["parse"] }
@@ -49,7 +49,9 @@ reqwest = { workspace = true, features = [
     "http2",
     "system-proxy",
 ] }
-tokio = { workspace = true, features = ["net", "macros"], optional = true }
+tokio = { workspace = true, features = ["net", "macros", "time"], optional = true }
+tokio-tungstenite = { version = "0.30", optional = true }
+futures = { workspace = true, optional = true }
 cpal = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 
