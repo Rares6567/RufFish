@@ -9,6 +9,8 @@ package {
     import flash.filesystem.File;
     import flash.filesystem.FileMode;
     import flash.filesystem.FileStream;
+    import flash.net.SharedObject;
+    import flash.net.SharedObjectFlushStatus;
     import flash.net.URLLoader;
     import flash.net.URLRequest;
     import flash.net.dns.DNSResolver;
@@ -27,6 +29,7 @@ package {
             }
             checkApplicationStorage();
             var params:Object = loaderInfo.parameters;
+            checkSharedObjectStorage(uint(params.launchIndex));
             if (params.mode == "echo") {
                 for (var index:uint = 0; index < 12; index++) {
                     loadCatalog(params.port, index);
@@ -150,6 +153,26 @@ package {
             if (!rejected) {
                 throw new Error("Application storage allowed path traversal");
             }
+        }
+
+        private function checkSharedObjectStorage(launchIndex:uint):void {
+            var settings:SharedObject = SharedObject.getLocal("chat_preferences_fixture");
+            if (uint(settings.data.visits) != launchIndex) {
+                throw new Error("SharedObject was not restored from the previous launch");
+            }
+            settings.data.visits = launchIndex + 1;
+            if (settings.flush() != SharedObjectFlushStatus.FLUSHED) {
+                throw new Error("SharedObject did not persist");
+            }
+            try {
+                SharedObject.getLocal("folder/../escape");
+            } catch (error:Error) {
+                if (error.errorID == 2134) {
+                    return;
+                }
+                throw error;
+            }
+            throw new Error("SharedObject allowed path traversal");
         }
     }
 }

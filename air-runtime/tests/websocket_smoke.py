@@ -81,19 +81,20 @@ async def exercise(binary, movie, work, env):
                 serve(counted_echo, '127.0.0.1', 0, subprotocols=['air-test'], ssl=context) as tls):
         plain_port = plain.sockets[0].getsockname()[1]
         tls_port = tls.sockets[0].getsockname()[1]
-        for mode, scheme, port, marker in (
+        for launch_index, (mode, scheme, port, marker) in enumerate((
             ('echo', 'ws', plain_port, b'WEBSOCKET_SMOKE_ECHO_OK'),
             ('denied', 'ws', plain_port, b'WEBSOCKET_SMOKE_DENIED_OK'),
             ('trusted', 'wss', tls_port, b'WEBSOCKET_SMOKE_ECHO_OK'),
             ('untrusted', 'wss', tls_port, b'WEBSOCKET_SMOKE_CERTIFICATE_OK'),
-        ):
+        )):
             extra_args = [] if mode == 'denied' else ['--socket-allow', f'127.0.0.1:{port}']
             child_env = dict(env, SSL_CERT_FILE=str(cert)) if mode == 'trusted' else env
             process = await asyncio.create_subprocess_exec(
                 str(binary), '--player-runtime', 'air', '--tcp-connections', 'deny',
-                '--gamemode', 'off', '--storage', 'memory', '--config', str(work / 'config'),
-                '--cache-directory', str(work / 'cache'), '-P', f'port={port}', '-P', f'mode={mode}',
-                '-P', f'scheme={scheme}',
+                '--gamemode', 'off', '--storage', 'disk', '--config', str(work / 'config'),
+                '--cache-directory', str(work / 'cache'), '--save-directory', str(work / 'save'),
+                '-P', f'port={port}', '-P', f'mode={mode}', '-P', f'scheme={scheme}',
+                '-P', f'launchIndex={launch_index}',
                 *extra_args, str(movie), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, env=child_env,
             )
@@ -117,7 +118,8 @@ async def exercise(binary, movie, work, env):
         raise RuntimeError(f'Expected two accepted connections, got {opened}.')
     if requested_catalogs != set(range(12)):
         raise RuntimeError(f'Expected the 12 catalog requests, got {sorted(requested_catalogs)}.')
-    print('All 12 concurrent URLLoader requests and virtual application storage passed.')
+    print('12 concurrent URLLoader requests, virtual application storage, and SharedObject '
+          'persistence from a hidden install directory passed.')
 
 
 def main():
@@ -127,7 +129,9 @@ def main():
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='air-websocket-test-') as name:
         work = Path(name)
-        movie = compile_swf(work, binary.parent)
+        install = work / '.air-app'
+        install.mkdir()
+        movie = compile_swf(install, binary.parent)
         env = os.environ.copy()
         env.update(RUST_LOG='warn,avm_trace=info', LIBGL_ALWAYS_SOFTWARE='1')
         env.pop('WAYLAND_DISPLAY', None)

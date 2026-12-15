@@ -42,7 +42,8 @@ pub fn local_shared_object_key(
     movie_path = movie_path.strip_prefix('/').unwrap_or(movie_path);
     movie_path = movie_path.strip_suffix('/').unwrap_or(movie_path);
 
-    let movie_host = if movie_url.scheme() == "file" {
+    let is_local_file = movie_url.scheme() == "file";
+    let movie_host = if is_local_file {
         // Remove drive letter on Windows. This is observable, as `localPath` is
         // validated against the path without the drive letter.
         // Flash Player on Linux removes the first path component instead
@@ -84,15 +85,25 @@ pub fn local_shared_object_key(
     // Final SO path: foo.com/folder/game.swf/SOName
     // SOName may be a path containing slashes. In this case, prefix with # to mimic Flash Player behavior.
     let prefix = if name.contains('/') { "#" } else { "" };
-    let full_name = format!("{movie_host}/{local_path}/{prefix}{name}");
+    let storage_name = format!("{prefix}{name}");
 
-    // Avoid any paths with `..` to prevent SWFs from crawling the file system on desktop.
-    // Flash will generally fail to save shared objects with a path component starting with `.`,
-    // so let's disallow them altogether.
-    if full_name.split('/').any(|s| s.starts_with('.')) {
-        tracing::error!("SharedObject.get_local: Invalid path with .. segments");
+    // A validated local path on Unix can include hidden directories, such as
+    // an AIR application installed in a Wine prefix. Keep rejecting traversal
+    // and retain the existing dot-prefix restriction for names and web paths.
+    let invalid_movie_component = |component: &str| {
+        if cfg!(unix) && is_local_file {
+            matches!(component, "." | "..")
+        } else {
+            component.starts_with('.')
+        }
+    };
+    if invalid_movie_component(movie_host)
+        || local_path.split('/').any(invalid_movie_component)
+        || storage_name.split('/').any(|part| part.starts_with('.'))
+    {
+        tracing::error!("SharedObject.get_local: Invalid storage path component");
         return None;
     }
 
-    Some(full_name)
+    Some(format!("{movie_host}/{local_path}/{storage_name}"))
 }
