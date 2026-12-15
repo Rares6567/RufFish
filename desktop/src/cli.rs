@@ -195,6 +195,10 @@ pub struct Opt {
     #[clap(long)]
     pub player_runtime: Option<PlayerRuntime>,
 
+    /// Suppress a root-movie symbol from the displayed frame.
+    #[clap(long)]
+    pub hide_root_symbol: Option<u16>,
+
     /// Set and lock the player's frame rate, overriding the movie's frame rate.
     #[clap(long)]
     pub frame_rate: Option<f64>,

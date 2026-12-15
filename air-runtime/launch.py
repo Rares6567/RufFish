@@ -2,6 +2,7 @@
 """Read an AIR descriptor and open its original SWF in this Linux runtime."""
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 AIR_NAMESPACE = 'http://ns.adobe.com/air/application/'
+# This build uses symbol 8190 exclusively for handPoint and ropePoint guides.
+FISHAO_ROD_GUIDE_SWF = '00630e75dd122baf13382beb5f391c02fc3bca0e2829ea7e03c3cfd4c32423c9'
 
 
 def descriptor_options(descriptor):
@@ -32,30 +35,34 @@ def descriptor_options(descriptor):
         header = stream.read(8)
     if len(header) != 8 or header[:3] not in (b'CWS', b'FWS', b'ZWS'):
         raise ValueError('The AIR descriptor must point to a SWF file.')
-    dimensions = []
+    options = []
     for key in ('width', 'height'):
         value = app.findtext('{*}initialWindow/{*}' + key)
         if value is not None:
             size = int(value)
             if not 1 <= size <= 8192:
                 raise ValueError(f'Unsupported window {key}: {value}.')
-            dimensions.extend(['--' + key, str(size)])
-    return movie, dimensions
+            options.extend(['--' + key, str(size)])
+    if app.findtext('{*}id') == 'net.fishao.game' and app.findtext('{*}versionNumber') == '2.14.1':
+        with movie.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() == FISHAO_ROD_GUIDE_SWF:
+                options.extend(['--hide-root-symbol', '8190'])
+    return movie, options
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('descriptor', type=Path, help='AIR application descriptor XML')
     parser.add_argument('--binary', type=Path, help='a locally built ruffle_desktop executable')
-    parser.add_argument('--quality', choices=['low', 'medium', 'high'], default='low',
-                        help='initial rendering quality (default: low to reduce GPU memory use)')
+    parser.add_argument('--quality', choices=['low', 'medium', 'high'], default='high',
+                        help='initial rendering quality (default: high)')
     parser.add_argument('--graphics', choices=['vulkan', 'gl'], help='preferred graphics backend')
     parser.add_argument('--power', choices=['low', 'high'], help='preferred GPU power profile')
     parser.add_argument('--offline', action='store_true', help='disable network access and keep app state in memory')
     parser.add_argument('--check', action='store_true', help='validate the descriptor and executable without launching')
     args = parser.parse_args()
     try:
-        movie, dimensions = descriptor_options(args.descriptor)
+        movie, descriptor_args = descriptor_options(args.descriptor)
         binary = args.binary
         if binary is None:
             binary = ROOT / 'target/release/ruffle_desktop'
@@ -68,7 +75,7 @@ def main():
         if args.check:
             return 0
         command = [str(binary), '--player-runtime', 'air', '--gamemode', 'off',
-                   '--quality', args.quality, *dimensions]
+                   '--quality', args.quality, *descriptor_args]
         if args.graphics:
             command.extend(['--graphics', args.graphics])
         if args.power:

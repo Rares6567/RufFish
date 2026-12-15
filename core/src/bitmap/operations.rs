@@ -1482,6 +1482,7 @@ pub fn draw<'gc>(
         transform_stack: &mut transform_stack,
         is_offscreen: true,
         use_bitmap_cache: false,
+        hidden_root_symbol: None,
         stage: context.stage,
     };
 

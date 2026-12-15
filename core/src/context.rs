@@ -601,6 +601,9 @@ pub struct RenderContext<'a, 'gc> {
     /// Whether to use cacheAsBitmap, vs drawing everything explicitly
     pub use_bitmap_cache: bool,
 
+    /// A root-movie symbol suppressed only from the displayed frame.
+    pub hidden_root_symbol: Option<(SwfMovie<'gc>, swf::CharacterId)>,
+
     /// The current player's stage (including all loaded levels)
     pub stage: Stage<'gc>,
 }

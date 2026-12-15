@@ -17,7 +17,7 @@ use crate::utils::run_copy_pipeline;
 use crate::utils::supported_sample_count;
 use crate::{Descriptors, Pipelines};
 use chunk::{Chunk, CommandRenderer};
-use ruffle_render::commands::CommandList;
+use ruffle_render::commands::{Command, CommandList};
 use ruffle_render::pixel_bender_support::{ImageInputTexture, PixelBenderShaderArgument};
 use ruffle_render::quality::StageQuality;
 use std::sync::Arc;
@@ -128,24 +128,46 @@ impl Surface {
         );
 
         let mut mask_state = MaskState::empty();
-        let chunks = chunk_blends(
-            commands,
-            descriptors,
-            staging_belt,
-            chunk_buffers,
-            draw_encoder,
-            meshes,
-            self.quality,
-            target.width(),
-            target.height(),
-            match nearest_layer {
-                LayerRef::Current => LayerRef::Parent(&target),
-                layer => layer,
-            },
-            texture_pool,
-        );
-
-        for chunk in chunks {
+        let mut commands = commands.commands.into_iter();
+        let mut chunks = Vec::new().into_iter();
+        loop {
+            let Some(chunk) = chunks.next() else {
+                if commands.len() == 0 {
+                    break;
+                }
+                // Encode the consumer of each intermediate texture before building the
+                // next blend or alpha mask. That lets the next batch reuse the texture
+                // in the same command encoder, after its previous contents were drawn.
+                let batch_len = commands
+                    .as_slice()
+                    .iter()
+                    .position(|command| {
+                        matches!(
+                            command,
+                            Command::Blend(..) | Command::RenderAlphaMask { .. }
+                        )
+                    })
+                    .map_or_else(|| commands.len(), |index| index + 1);
+                chunks = chunk_blends(
+                    commands.by_ref().take(batch_len),
+                    descriptors,
+                    staging_belt,
+                    chunk_buffers,
+                    draw_encoder,
+                    meshes,
+                    self.quality,
+                    target.width(),
+                    target.height(),
+                    match nearest_layer {
+                        LayerRef::Current => LayerRef::Parent(&target),
+                        layer => layer,
+                    },
+                    texture_pool,
+                    mask_state,
+                )
+                .into_iter();
+                continue;
+            };
             match chunk {
                 Chunk::Draw {
                     chunk,

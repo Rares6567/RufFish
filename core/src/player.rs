@@ -347,6 +347,7 @@ pub struct Player {
     locale: Box<dyn LocaleBackend>,
 
     transform_stack: TransformStack,
+    hidden_root_symbol: Option<swf::CharacterId>,
 
     rng: AvmRng,
 
@@ -2056,6 +2057,7 @@ impl Player {
                 transform_stack: &mut this.transform_stack,
                 is_offscreen: false,
                 use_bitmap_cache: true,
+                hidden_root_symbol: this.hidden_root_symbol.map(|id| (gc_root.root_swf, id)),
                 stage,
             };
 
@@ -2611,6 +2613,7 @@ pub struct PlayerBuilder {
     player_runtime: PlayerRuntime,
     player_mode: PlayerMode,
     quality: StageQuality,
+    hidden_root_symbol: Option<swf::CharacterId>,
     page_url: Option<String>,
     frame_rate: Option<f64>,
     external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
@@ -2670,6 +2673,7 @@ impl PlayerBuilder {
             player_runtime: PlayerRuntime::default(),
             player_mode: PlayerMode::default(),
             quality: StageQuality::High,
+            hidden_root_symbol: None,
             page_url: None,
             frame_rate: None,
             external_interface_provider: None,
@@ -2827,6 +2831,12 @@ impl PlayerBuilder {
     /// Sets the default stage quality
     pub fn with_quality(mut self, quality: StageQuality) -> Self {
         self.quality = quality;
+        self
+    }
+
+    /// Suppress one root-movie symbol in the displayed frame.
+    pub fn with_hidden_root_symbol(mut self, symbol: Option<swf::CharacterId>) -> Self {
+        self.hidden_root_symbol = symbol;
         self
     }
 
@@ -3071,6 +3081,7 @@ impl PlayerBuilder {
                 system: SystemProperties::new(language),
                 page_url: self.page_url.clone(),
                 transform_stack: TransformStack::new(),
+                hidden_root_symbol: self.hidden_root_symbol,
                 instance_counter: 0,
                 player_version,
                 player_runtime: self.player_runtime,

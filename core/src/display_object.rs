@@ -1103,6 +1103,7 @@ pub fn render_base<'gc>(
                 transform_stack: &mut transform_stack,
                 is_offscreen: true,
                 use_bitmap_cache: true,
+                hidden_root_symbol: context.hidden_root_symbol,
                 stage: context.stage,
             };
             this.render_self(&mut offscreen_context);

@@ -220,6 +220,12 @@ impl ActivePlayer {
             player_id,
         };
         let movie_url = content.initial_swf_url().clone();
+        let hidden_root_symbol = preferences
+            .cli
+            .movie_url
+            .as_ref()
+            .filter(|url| **url == movie_url)
+            .and(preferences.cli.hide_root_symbol);
         let readable_name = content.name();
         let initial_allow_list = PathAllowList::new(content_descriptor);
         let navigator = ExternalNavigatorBackend::new(
@@ -333,6 +339,7 @@ impl ActivePlayer {
             .with_letterbox(opt.player.letterbox.unwrap_or(Letterbox::On))
             .with_max_execution_duration(opt.player.max_execution_duration.unwrap_or(Duration::MAX))
             .with_quality(opt.player.quality.unwrap_or(StageQuality::High))
+            .with_hidden_root_symbol(hidden_root_symbol)
             .with_align(
                 opt.player.align.unwrap_or_default(),
                 opt.player.force_align.unwrap_or_default(),

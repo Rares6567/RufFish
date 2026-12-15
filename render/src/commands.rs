@@ -60,7 +60,14 @@ impl CommandList {
     }
 
     pub fn execute(self, handler: &mut impl CommandHandler) {
-        for command in self.commands {
+        Self::execute_commands(self.commands, handler);
+    }
+
+    pub fn execute_commands(
+        commands: impl IntoIterator<Item = Command>,
+        handler: &mut impl CommandHandler,
+    ) {
+        for command in commands {
             match command {
                 Command::RenderBitmap {
                     bitmap,
