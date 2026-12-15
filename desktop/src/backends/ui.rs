@@ -588,15 +588,10 @@ mod fontconfig {
 
         let mut font_queries = Vec::new();
         for font in font_set.iter() {
-            let is_ttf = font
+            if !font
                 .format()
-                .is_ok_and(|f| matches!(f, FontFormat::TrueType));
-            if !is_ttf {
-                if let Ok(name) = font.name() {
-                    tracing::info!(
-                        "Skipping font '{name}' because it's not a TTF (it doesn't have a name)"
-                    );
-                }
+                .is_ok_and(|format| matches!(format, FontFormat::TrueType | FontFormat::CFF))
+            {
                 continue;
             }
 
@@ -621,6 +616,16 @@ mod fontconfig {
                 continue;
             };
 
+            // Fontconfig packs a variable font's named instance in the high bits.
+            // The embedded renderer expects a plain collection index.
+            let renderer = if index > u16::MAX as u32 {
+                if !cfg!(all(target_os = "linux", feature = "freetype")) {
+                    continue;
+                }
+                DeviceFontRenderer::Freetype
+            } else {
+                device_font_renderer
+            };
             let is_bold = weight >= fontconfig::FC_WEIGHT_BOLD;
             let is_italic = slant >= fontconfig::FC_SLANT_ITALIC;
 
@@ -630,7 +635,7 @@ mod fontconfig {
                 index,
                 is_bold,
                 is_italic,
-                device_font_renderer,
+                renderer,
                 atlases,
             ) {
                 Ok(definition) => register(definition),

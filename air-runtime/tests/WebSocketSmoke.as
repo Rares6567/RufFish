@@ -1,6 +1,7 @@
 package {
     import air.net.WebSocket;
     import flash.display.Sprite;
+    import flash.display.Shape;
     import flash.data.EncryptedLocalStore;
     import flash.events.Event;
     import flash.events.IOErrorEvent;
@@ -9,11 +10,13 @@ package {
     import flash.filesystem.File;
     import flash.filesystem.FileMode;
     import flash.filesystem.FileStream;
+    import flash.geom.Point;
     import flash.net.SharedObject;
     import flash.net.SharedObjectFlushStatus;
     import flash.net.URLLoader;
     import flash.net.URLRequest;
     import flash.net.dns.DNSResolver;
+    import flash.text.TextField;
     import flash.utils.ByteArray;
 
     public class WebSocketSmoke extends Sprite {
@@ -28,6 +31,15 @@ package {
                 throw new Error("Advertised an unavailable AIR service");
             }
             checkApplicationStorage();
+            checkNestedHitTest();
+            var textField:TextField = new TextField();
+            if (!textField.mouseWheelEnabled) {
+                throw new Error("Mouse-wheel scrolling must default to enabled");
+            }
+            textField.mouseWheelEnabled = false;
+            if (textField.mouseWheelEnabled) {
+                throw new Error("TextField ignored the mouseWheelEnabled setter");
+            }
             var params:Object = loaderInfo.parameters;
             checkSharedObjectStorage(uint(params.launchIndex));
             if (params.mode == "echo") {
@@ -173,6 +185,24 @@ package {
                 throw error;
             }
             throw new Error("SharedObject allowed path traversal");
+        }
+
+        private function checkNestedHitTest():void {
+            var layer:Sprite = new Sprite();
+            var cell:Sprite = new Sprite();
+            var shape:Shape = new Shape();
+            shape.graphics.beginFill(0);
+            shape.graphics.drawRect(0, 0, 20, 20);
+            shape.graphics.endFill();
+            cell.addChild(shape);
+            layer.addChild(cell);
+            layer.x = 100;
+            addChild(layer);
+            if (layer.getObjectsUnderPoint(new Point(110, 10)).pop() !== shape ||
+                layer.getObjectsUnderPoint(new Point(10, 10)).length != 0) {
+                throw new Error("Unexpected result from nested hit testing in stage coordinates");
+            }
+            removeChild(layer);
         }
     }
 }
