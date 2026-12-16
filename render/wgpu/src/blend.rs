@@ -72,6 +72,8 @@ pub enum TrivialBlend {
     Add,
     Subtract,
     Screen,
+    MultiplyPassA,
+    MultiplyPassB,
 }
 
 impl TrivialBlend {
@@ -91,6 +93,29 @@ impl TrivialBlend {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::One,
                     dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent::OVER,
+            },
+            // Premultiplied multiply = src*dst + dst*(1-src.a) + src*(1-dst.a), split over two draws
+            // so it can be done with fixed-function blending. Pass A leaves dst alpha untouched so
+            // that pass B still sees the original dst alpha.
+            TrivialBlend::MultiplyPassA => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Dst,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            },
+            TrivialBlend::MultiplyPassB => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+                    dst_factor: wgpu::BlendFactor::One,
                     operation: wgpu::BlendOperation::Add,
                 },
                 alpha: wgpu::BlendComponent::OVER,

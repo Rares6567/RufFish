@@ -43,7 +43,7 @@ pub struct ShapePipeline {
 
 #[derive(Debug)]
 pub struct Pipelines {
-    pub color: ShapePipeline,
+    pub color: EnumMap<TrivialBlend, ShapePipeline>,
     pub lines: ShapePipeline,
     /// Renders a bitmap without any blending, and does
     /// not write to the alpha channel. This is used for
@@ -55,7 +55,7 @@ pub struct Pipelines {
     /// or use it in any way.
     pub bitmap_opaque_dummy_stencil: wgpu::RenderPipeline,
     pub bitmap: EnumMap<TrivialBlend, ShapePipeline>,
-    pub gradients: ShapePipeline,
+    pub gradients: EnumMap<TrivialBlend, ShapePipeline>,
     pub complex_blends: EnumMap<ComplexBlend, ShapePipeline>,
     pub alpha_mask: ShapePipeline,
 }
@@ -93,18 +93,20 @@ impl Pipelines {
     ) -> Self {
         let colort_bindings = vec![Some(&bind_layouts.globals), Some(&bind_layouts.transforms)];
 
-        let color_pipelines = create_shape_pipeline(
-            "Color",
-            device,
-            format,
-            &shaders.color_shader,
-            msaa_sample_count,
-            &VERTEX_BUFFERS_DESCRIPTION_COLOR,
-            &colort_bindings,
-            BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            0,
-            PrimitiveTopology::TriangleList,
-        );
+        let color_pipelines = EnumMap::from_fn(|blend: TrivialBlend| {
+            create_shape_pipeline(
+                &format!("Color ({blend:?})"),
+                device,
+                format,
+                &shaders.color_shader,
+                msaa_sample_count,
+                &VERTEX_BUFFERS_DESCRIPTION_COLOR,
+                &colort_bindings,
+                blend.blend_state(),
+                0,
+                PrimitiveTopology::TriangleList,
+            )
+        });
 
         let lines_pipelines = create_shape_pipeline(
             "Lines",
@@ -125,18 +127,20 @@ impl Pipelines {
             Some(&bind_layouts.gradient),
         ];
 
-        let gradient_pipeline = create_shape_pipeline(
-            "Gradient",
-            device,
-            format,
-            &shaders.gradient_shader,
-            msaa_sample_count,
-            &VERTEX_BUFFERS_DESCRIPTION_POS_UV,
-            &gradient_bindings,
-            BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            0,
-            PrimitiveTopology::TriangleList,
-        );
+        let gradient_pipeline = EnumMap::from_fn(|blend: TrivialBlend| {
+            create_shape_pipeline(
+                &format!("Gradient ({blend:?})"),
+                device,
+                format,
+                &shaders.gradient_shader,
+                msaa_sample_count,
+                &VERTEX_BUFFERS_DESCRIPTION_POS_UV,
+                &gradient_bindings,
+                blend.blend_state(),
+                0,
+                PrimitiveTopology::TriangleList,
+            )
+        });
 
         let complex_blend_bindings =
             vec![Some(&bind_layouts.globals), None, Some(&bind_layouts.blend)];

@@ -42,10 +42,12 @@ pub enum DrawCommand {
         draw_offsets: DrawOffsets,
     },
     DrawColor {
+        blend_mode: TrivialBlend,
         draw_offsets: DrawOffsets,
     },
     RenderGradient {
         bind_group: wgpu::BindGroup,
+        blend_mode: TrivialBlend,
         draw_offsets: DrawOffsets,
     },
     DrawLine {
@@ -70,12 +72,14 @@ impl DrawCommand {
         match (self, other) {
             (
                 DrawCommand::DrawColor {
+                    blend_mode: self_blend,
                     draw_offsets: self_offsets,
                 },
                 DrawCommand::DrawColor {
+                    blend_mode: other_blend,
                     draw_offsets: other_offsets,
                 },
-            ) => self_offsets.try_merge(other_offsets),
+            ) if self_blend == other_blend => self_offsets.try_merge(other_offsets),
             (
                 DrawCommand::DrawLine {
                     draw_offsets: self_offsets,
@@ -87,13 +91,17 @@ impl DrawCommand {
             (
                 DrawCommand::RenderGradient {
                     bind_group: self_bind_group,
+                    blend_mode: self_blend,
                     draw_offsets: self_offsets,
                 },
                 DrawCommand::RenderGradient {
                     bind_group: other_bind_group,
+                    blend_mode: other_blend,
                     draw_offsets: other_offsets,
                 },
-            ) if self_bind_group == other_bind_group => self_offsets.try_merge(other_offsets),
+            ) if self_bind_group == other_bind_group && self_blend == other_blend => {
+                self_offsets.try_merge(other_offsets)
+            }
             (
                 DrawCommand::RenderTexture {
                     _texture: self_texture,
@@ -193,7 +201,10 @@ impl<'encoder> CommandRenderer<'encoder> {
                 *render_stage3d,
                 draw_offsets,
             ),
-            DrawCommand::DrawColor { draw_offsets } => self.draw_color(render_pass, draw_offsets),
+            DrawCommand::DrawColor {
+                blend_mode,
+                draw_offsets,
+            } => self.draw_color(render_pass, *blend_mode, draw_offsets),
             DrawCommand::DrawLine { draw_offsets } => self.draw_lines(render_pass, draw_offsets),
             DrawCommand::SetMask(mask_state) => self.set_mask_state(*mask_state),
             DrawCommand::RenderAlphaMask {
@@ -204,8 +215,9 @@ impl<'encoder> CommandRenderer<'encoder> {
             } => self.render_alpha_mask(render_pass, maskee, mask, binds, draw_offsets),
             DrawCommand::RenderGradient {
                 bind_group,
+                blend_mode,
                 draw_offsets,
-            } => self.draw_gradient(render_pass, bind_group, draw_offsets),
+            } => self.draw_gradient(render_pass, bind_group, *blend_mode, draw_offsets),
         }
     }
 
@@ -287,14 +299,15 @@ impl<'encoder> CommandRenderer<'encoder> {
         &mut self,
         render_pass: &mut wgpu::RenderPass<'encoder>,
         bind_group: &'encoder wgpu::BindGroup,
+        blend_mode: TrivialBlend,
         draw_offsets: &'encoder DrawOffsets,
     ) {
         self.set_pipeline(
             render_pass,
             if self.needs_stencil {
-                self.pipelines.gradients.pipeline_for(self.mask_state.mode)
+                self.pipelines.gradients[blend_mode].pipeline_for(self.mask_state.mode)
             } else {
-                self.pipelines.gradients.stencilless_pipeline()
+                self.pipelines.gradients[blend_mode].stencilless_pipeline()
             },
         );
 
@@ -328,14 +341,15 @@ impl<'encoder> CommandRenderer<'encoder> {
     pub fn draw_color(
         &mut self,
         render_pass: &mut wgpu::RenderPass<'encoder>,
+        blend_mode: TrivialBlend,
         draw_offsets: &'encoder DrawOffsets,
     ) {
         self.set_pipeline(
             render_pass,
             if self.needs_stencil {
-                self.pipelines.color.pipeline_for(self.mask_state.mode)
+                self.pipelines.color[blend_mode].pipeline_for(self.mask_state.mode)
             } else {
-                self.pipelines.color.stencilless_pipeline()
+                self.pipelines.color[blend_mode].stencilless_pipeline()
             },
         );
 

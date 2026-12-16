@@ -1,6 +1,7 @@
 use crate::context::RenderContext;
 use crate::drawing::Drawing;
 use crate::font::FontAtlasGlyph;
+use crate::font::hinted::{self, HintedGlyphSource};
 use crate::prelude::*;
 use ruffle_render::backend::null::NullBitmapSource;
 use ruffle_render::backend::{RenderBackend, ShapeHandle};
@@ -105,6 +106,9 @@ pub struct Glyph {
     shape: GlyphShape,
     advance: Twips,
 
+    /// Set for device font glyphs that can be drawn as hinted bitmaps.
+    hinted: Option<Box<HintedGlyphSource>>,
+
     // The character this glyph represents.
     character: char,
 }
@@ -115,6 +119,7 @@ impl Glyph {
         Self {
             shape: GlyphShape::None,
             advance: Twips::ZERO,
+            hinted: None,
             character,
         }
     }
@@ -123,6 +128,7 @@ impl Glyph {
         Self {
             shape: GlyphShape::None,
             advance,
+            hinted: None,
             character,
         }
     }
@@ -131,6 +137,7 @@ impl Glyph {
         Self {
             shape: GlyphShape::Drawing(Box::new(drawing)),
             advance,
+            hinted: None,
             character,
         }
     }
@@ -139,6 +146,7 @@ impl Glyph {
         Self {
             advance: Twips::new(swf_glyph.advance.into()),
             shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyphOrShape::Glyph(swf_glyph)))),
+            hinted: None,
             character,
         }
     }
@@ -147,8 +155,65 @@ impl Glyph {
         Self {
             shape: GlyphShape::AtlasGlyph(atlas_glyph),
             advance,
+            hinted: None,
             character,
         }
+    }
+
+    pub fn with_hinting(mut self, source: HintedGlyphSource) -> Self {
+        self.hinted = Some(Box::new(source));
+        self
+    }
+
+    /// Draws this glyph as a hinted bitmap at its on-screen size, snapped to whole pixels.
+    /// Returns `false` if the vector outline should be drawn instead.
+    fn render_hinted<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
+        use ruffle_render::commands::CommandHandler;
+
+        let Some(source) = &self.hinted else {
+            return false;
+        };
+        if !hinted::enabled() || context.commands.drawing_mask() {
+            return false;
+        }
+        let transform = context.transform_stack.transform();
+        let m = transform.matrix;
+        // Only axis-aligned, uniformly scaled, upright text is pixel-aligned in device space.
+        if m.b != 0.0
+            || m.c != 0.0
+            || m.a <= 0.0
+            || (m.a - m.d).abs() > m.a * 1e-3
+            || transform.perspective_projection.is_some()
+        {
+            return false;
+        }
+        let Some(ppem) = source.ppem_for_scale(m.a) else {
+            return false;
+        };
+        let Some(bitmap) = source.bitmap(ppem) else {
+            // No ink at this size, e.g. a space.
+            return true;
+        };
+        let Some(handle) = bitmap.atlas_glyph.atlas_handle(context.renderer) else {
+            return false;
+        };
+
+        let origin_x = m.tx.to_pixels().round();
+        let origin_y = m.ty.to_pixels().round();
+        context.commands.render_bitmap(
+            handle,
+            Transform {
+                matrix: Matrix::translate(
+                    Twips::from_pixels(origin_x + bitmap.left as f64),
+                    Twips::from_pixels(origin_y - bitmap.top as f64),
+                ),
+                ..transform
+            },
+            false,
+            ruffle_render::bitmap::PixelSnapping::Never,
+            bitmap.atlas_glyph.atlas_region(),
+        );
+        true
     }
 
     pub fn glyph_render_data(&self, renderer: &mut dyn RenderBackend) -> Option<GlyphRenderData> {
@@ -186,6 +251,10 @@ impl Glyph {
 
     pub fn render<'gc>(&self, context: &mut RenderContext<'_, 'gc>) {
         use ruffle_render::commands::CommandHandler;
+
+        if self.render_hinted(context) {
+            return;
+        }
 
         let Some(render_data) = self.glyph_render_data(context.renderer) else {
             return;

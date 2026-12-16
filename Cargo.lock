@@ -4836,6 +4836,7 @@ dependencies = [
 name = "ruffle_core"
 version = "0.8.0"
 dependencies = [
+ "ab_glyph_rasterizer",
  "async-channel",
  "bitflags 2.13.2",
  "bitstream-io",
@@ -4886,6 +4887,7 @@ dependencies = [
  "scopeguard",
  "serde",
  "serde_json",
+ "skrifa",
  "slotmap",
  "smallvec",
  "swf 0.4.0",

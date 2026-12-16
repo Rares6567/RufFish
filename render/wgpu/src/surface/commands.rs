@@ -28,6 +28,82 @@ pub enum LayerRef<'a> {
     Parent(&'a CommandTarget),
 }
 
+fn blend_opts_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RUFFLE_NO_BLEND_OPT").is_none())
+}
+
+pub fn can_elide_normal_blend(commands: &CommandList) -> bool {
+    blend_opts_enabled()
+        && commands.commands.iter().all(|cmd| match cmd {
+        Command::Blend(sub, RenderBlendMode::Builtin(BlendMode::Normal | BlendMode::Layer)) => {
+            can_elide_normal_blend(sub)
+        }
+        Command::Blend(..) => false,
+        _ => true,
+    })
+}
+
+/// Whether the commands are a single non-self-overlapping primitive, so that blending each
+/// triangle directly onto the parent is identical to blending a flattened layer.
+fn is_single_draw(commands: &CommandList) -> bool {
+    if commands.commands.len() != 1 {
+        return false;
+    }
+    match &commands.commands[0] {
+        Command::RenderBitmap { .. } => true,
+        Command::RenderShape { shape, .. } => {
+            let mesh = as_mesh(shape);
+            // Solid fills can have strokes baked into the same draw; those overlap the fill.
+            mesh.draws.len() == 1 && mesh.draws[0].indices == mesh.draws[0].mask_indices
+        }
+        _ => false,
+    }
+}
+
+/// Returns the blend passes needed to draw a single bitmap directly onto the parent,
+/// instead of rendering it to an intermediate texture first.
+pub fn can_inline_trivial_bitmap_blend(
+    commands: &CommandList,
+    blend_mode: &RenderBlendMode,
+) -> Option<&'static [TrivialBlend]> {
+    if !blend_opts_enabled() || !is_single_draw(commands) {
+        return None;
+    }
+    match blend_mode {
+        RenderBlendMode::Builtin(BlendMode::Multiply) => {
+            Some(&[TrivialBlend::MultiplyPassA, TrivialBlend::MultiplyPassB])
+        }
+        mode => match BlendType::from(mode.clone()) {
+            BlendType::Trivial(TrivialBlend::Add) => Some(&[TrivialBlend::Add]),
+            BlendType::Trivial(TrivialBlend::Subtract) => Some(&[TrivialBlend::Subtract]),
+            BlendType::Trivial(TrivialBlend::Screen) => Some(&[TrivialBlend::Screen]),
+            BlendType::Trivial(_) => Some(&[TrivialBlend::Normal]),
+            _ => None,
+        },
+    }
+}
+
+pub fn command_allocates_intermediate(command: &Command) -> bool {
+    match command {
+        Command::RenderAlphaMask { .. } => true,
+        Command::Blend(sub, mode) => {
+            if matches!(
+                mode,
+                RenderBlendMode::Builtin(BlendMode::Normal | BlendMode::Layer)
+            ) && can_elide_normal_blend(sub)
+            {
+                sub.commands.iter().any(command_allocates_intermediate)
+            } else if can_inline_trivial_bitmap_blend(sub, mode).is_some() {
+                false
+            } else {
+                true
+            }
+        }
+        _ => false,
+    }
+}
+
 /// Replaces every blend with a RenderBitmap, with the subcommands rendered out to a temporary texture
 /// Every complex blend will be its own item, but every other draw will be chunked together
 #[expect(clippy::too_many_arguments)]
@@ -205,10 +281,179 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
             }
         }
     }
+
+    fn render_bitmap_with_blend(
+        &mut self,
+        bitmap: BitmapHandle,
+        mut transform: Transform,
+        smoothing: bool,
+        pixel_snapping: PixelSnapping,
+        region: PixelRegion,
+        blend_mode: TrivialBlend,
+    ) {
+        let texture = as_texture(&bitmap);
+
+        pixel_snapping.apply(&mut transform.matrix);
+        transform.matrix *= Matrix::scale(region.width() as f32, region.height() as f32);
+
+        let binds = texture.bind_group(
+            false,
+            smoothing,
+            &self.descriptors.device,
+            &self.descriptors.bind_layouts.bitmap,
+            bitmap.clone(),
+            &self.descriptors.bitmap_samplers,
+        );
+
+        let command_builder = |draw_offsets| DrawCommand::RenderTexture {
+            _texture: Some(PoolOrArcTexture::Manual((
+                texture.texture.clone(),
+                texture.view.clone(),
+            ))),
+            binds: binds.bind_group.clone(),
+            draw_offsets,
+            blend_mode,
+            render_stage3d: false,
+        };
+
+        let texture_width = texture.texture.width();
+        let texture_height = texture.texture.height();
+
+        if region.x_min == 0
+            && region.y_min == 0
+            && region.width() == texture_width
+            && region.height() == texture_height
+        {
+            // Special case "full texture" so that we can merge subsequent draw calls
+            self.add_to_current(
+                &transform,
+                &mut None,
+                DrawVertices::PosUvQuad,
+                command_builder,
+            );
+        } else {
+            let (u0, u1, v0, v1) = (
+                region.x_min as f32 / texture_width as f32,
+                region.x_max as f32 / texture_width as f32,
+                region.y_min as f32 / texture_height as f32,
+                region.y_max as f32 / texture_height as f32,
+            );
+            let vertices = &[
+                PosUvVertex::new(0.0, 0.0, u0, v0, 1.0),
+                PosUvVertex::new(1.0, 0.0, u1, v0, 1.0),
+                PosUvVertex::new(1.0, 1.0, u1, v1, 1.0),
+                PosUvVertex::new(0.0, 1.0, u0, v1, 1.0),
+            ];
+            self.add_to_current(
+                &transform,
+                &mut None,
+                DrawVertices::CustomPosUvQuad(bytemuck::cast_slice(vertices)),
+                command_builder,
+            );
+        };
+    }
+
+    fn render_shape_with_blend(
+        &mut self,
+        shape: ShapeHandle,
+        transform: Transform,
+        blend_mode: TrivialBlend,
+    ) {
+        let mesh = as_mesh(&shape);
+        let mut instance = None;
+        for draw in &mesh.draws {
+            let indices = if self.mask_state.mode != MaskMode::DrawMaskStencil
+                && self.mask_state.mode != MaskMode::ClearMaskStencil
+            {
+                draw.indices.clone()
+            } else {
+                // Omit strokes when drawing a mask stencil.
+                draw.mask_indices.clone()
+            };
+            if indices.is_empty() {
+                continue;
+            }
+
+            let vertices = DrawVertices::CustomBuffers {
+                vertex_buffer: mesh.vertex_buffer.clone(),
+                vertex_range: draw.vertices.clone(),
+                index_buffer: mesh.index_buffer.clone(),
+                indices,
+            };
+            match &draw.draw_type {
+                DrawType::Color => {
+                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
+                        DrawCommand::DrawColor {
+                            blend_mode: blend_mode,
+                            draw_offsets,
+                        }
+                    });
+                }
+                DrawType::Gradient { bind_group } => {
+                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
+                        DrawCommand::RenderGradient {
+                            bind_group: bind_group.clone(),
+                            blend_mode: blend_mode,
+                            draw_offsets,
+                        }
+                    });
+                }
+                DrawType::Bitmap { binds } => {
+                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
+                        DrawCommand::RenderTexture {
+                            _texture: None,
+                            binds: binds.bind_group.clone(),
+                            blend_mode: blend_mode,
+                            render_stage3d: false,
+                            draw_offsets,
+                        }
+                    });
+                }
+            }
+        }
+    }
 }
 
 impl CommandHandler for WgpuCommandHandler<'_, '_> {
     fn blend(&mut self, commands: CommandList, blend_mode: RenderBlendMode) {
+        if matches!(
+            blend_mode,
+            RenderBlendMode::Builtin(BlendMode::Normal | BlendMode::Layer)
+        ) && can_elide_normal_blend(&commands)
+        {
+            commands.execute(self);
+            return;
+        }
+
+        if let Some(passes) = can_inline_trivial_bitmap_blend(&commands, &blend_mode) {
+            match commands.commands.into_iter().next().unwrap() {
+                Command::RenderBitmap {
+                    bitmap,
+                    transform,
+                    smoothing,
+                    pixel_snapping,
+                    region,
+                } => {
+                    for &pass in passes {
+                        self.render_bitmap_with_blend(
+                            bitmap.clone(),
+                            transform.clone(),
+                            smoothing,
+                            pixel_snapping,
+                            region,
+                            pass,
+                        );
+                    }
+                }
+                Command::RenderShape { shape, transform } => {
+                    for &pass in passes {
+                        self.render_shape_with_blend(shape.clone(), transform.clone(), pass);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            return;
+        }
         let surface = Surface::new(
             self.descriptors,
             self.quality,
@@ -318,71 +563,19 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
     fn render_bitmap(
         &mut self,
         bitmap: BitmapHandle,
-        mut transform: Transform,
+        transform: Transform,
         smoothing: bool,
         pixel_snapping: PixelSnapping,
         region: PixelRegion,
     ) {
-        let texture = as_texture(&bitmap);
-
-        pixel_snapping.apply(&mut transform.matrix);
-        transform.matrix *= Matrix::scale(region.width() as f32, region.height() as f32);
-
-        let binds = texture.bind_group(
-            false,
+        self.render_bitmap_with_blend(
+            bitmap,
+            transform,
             smoothing,
-            &self.descriptors.device,
-            &self.descriptors.bind_layouts.bitmap,
-            bitmap.clone(),
-            &self.descriptors.bitmap_samplers,
+            pixel_snapping,
+            region,
+            TrivialBlend::Normal,
         );
-
-        let command_builder = |draw_offsets| DrawCommand::RenderTexture {
-            _texture: Some(PoolOrArcTexture::Manual((
-                texture.texture.clone(),
-                texture.view.clone(),
-            ))),
-            binds: binds.bind_group.clone(),
-            draw_offsets,
-            blend_mode: TrivialBlend::Normal,
-            render_stage3d: false,
-        };
-
-        let texture_width = texture.texture.width();
-        let texture_height = texture.texture.height();
-
-        if region.x_min == 0
-            && region.y_min == 0
-            && region.width() == texture_width
-            && region.height() == texture_height
-        {
-            // Special case "full texture" so that we can merge subsequent draw calls
-            self.add_to_current(
-                &transform,
-                &mut None,
-                DrawVertices::PosUvQuad,
-                command_builder,
-            );
-        } else {
-            let (u0, u1, v0, v1) = (
-                region.x_min as f32 / texture_width as f32,
-                region.x_max as f32 / texture_width as f32,
-                region.y_min as f32 / texture_height as f32,
-                region.y_max as f32 / texture_height as f32,
-            );
-            let vertices = &[
-                PosUvVertex::new(0.0, 0.0, u0, v0, 1.0),
-                PosUvVertex::new(1.0, 0.0, u1, v0, 1.0),
-                PosUvVertex::new(1.0, 1.0, u1, v1, 1.0),
-                PosUvVertex::new(0.0, 1.0, u0, v1, 1.0),
-            ];
-            self.add_to_current(
-                &transform,
-                &mut None,
-                DrawVertices::CustomPosUvQuad(bytemuck::cast_slice(vertices)),
-                command_builder,
-            );
-        };
     }
 
     fn render_stage3d(&mut self, bitmap: BitmapHandle, mut transform: Transform) {
@@ -421,54 +614,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
     }
 
     fn render_shape(&mut self, shape: ShapeHandle, transform: Transform) {
-        let mesh = as_mesh(&shape);
-        let mut instance = None;
-        for draw in &mesh.draws {
-            let indices = if self.mask_state.mode != MaskMode::DrawMaskStencil
-                && self.mask_state.mode != MaskMode::ClearMaskStencil
-            {
-                draw.indices.clone()
-            } else {
-                // Omit strokes when drawing a mask stencil.
-                draw.mask_indices.clone()
-            };
-            if indices.is_empty() {
-                continue;
-            }
-
-            let vertices = DrawVertices::CustomBuffers {
-                vertex_buffer: mesh.vertex_buffer.clone(),
-                vertex_range: draw.vertices.clone(),
-                index_buffer: mesh.index_buffer.clone(),
-                indices,
-            };
-            match &draw.draw_type {
-                DrawType::Color => {
-                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
-                        DrawCommand::DrawColor { draw_offsets }
-                    });
-                }
-                DrawType::Gradient { bind_group } => {
-                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
-                        DrawCommand::RenderGradient {
-                            bind_group: bind_group.clone(),
-                            draw_offsets,
-                        }
-                    });
-                }
-                DrawType::Bitmap { binds } => {
-                    self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
-                        DrawCommand::RenderTexture {
-                            _texture: None,
-                            binds: binds.bind_group.clone(),
-                            blend_mode: TrivialBlend::Normal,
-                            render_stage3d: false,
-                            draw_offsets,
-                        }
-                    });
-                }
-            }
-        }
+        self.render_shape_with_blend(shape, transform, TrivialBlend::Normal);
     }
 
     fn draw_rect(&mut self, color: Color, matrix: Matrix) {
@@ -481,7 +627,10 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             },
             &mut None,
             DrawVertices::PosColorQuad,
-            |draw_offsets| DrawCommand::DrawColor { draw_offsets },
+            |draw_offsets| DrawCommand::DrawColor {
+                blend_mode: TrivialBlend::Normal,
+                draw_offsets,
+            },
         );
     }
 

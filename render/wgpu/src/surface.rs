@@ -12,12 +12,12 @@ use crate::mesh::Mesh;
 use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
 use crate::surface::buffers::ChunkBuffers;
 pub use crate::surface::commands::LayerRef;
-use crate::surface::commands::chunk_blends;
+use crate::surface::commands::{chunk_blends, command_allocates_intermediate};
 use crate::utils::run_copy_pipeline;
 use crate::utils::supported_sample_count;
 use crate::{Descriptors, Pipelines};
 use chunk::{Chunk, CommandRenderer};
-use ruffle_render::commands::{Command, CommandList};
+use ruffle_render::commands::CommandList;
 use ruffle_render::pixel_bender_support::{ImageInputTexture, PixelBenderShaderArgument};
 use ruffle_render::quality::StageQuality;
 use std::sync::Arc;
@@ -141,12 +141,7 @@ impl Surface {
                 let batch_len = commands
                     .as_slice()
                     .iter()
-                    .position(|command| {
-                        matches!(
-                            command,
-                            Command::Blend(..) | Command::RenderAlphaMask { .. }
-                        )
-                    })
+                    .position(command_allocates_intermediate)
                     .map_or_else(|| commands.len(), |index| index + 1);
                 chunks = chunk_blends(
                     commands.by_ref().take(batch_len),

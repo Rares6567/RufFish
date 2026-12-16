@@ -1,4 +1,5 @@
 use crate::drawing::Drawing;
+use crate::font::hinted::HintedGlyphSource;
 use crate::font::{FontMetrics, Glyph};
 use crate::prelude::*;
 use ruffle_render::shape_utils::{DrawCommand, FillRule};
@@ -47,6 +48,7 @@ impl ttf_parser::OutlineBuilder for GlyphToDrawing<'_> {
     }
 }
 
+#[derive(Clone)]
 pub struct FontFileData(Arc<dyn AsRef<[u8]>>);
 
 impl FontFileData {
@@ -96,6 +98,9 @@ pub struct FontFace {
     leading: i16,
     scale: f32,
     might_have_kerning: bool,
+
+    /// Whether glyphs should be rasterized with hinting at their on-screen size.
+    hinted: bool,
 }
 
 impl FontFace {
@@ -132,7 +137,12 @@ impl FontFace {
             leading,
             scale,
             might_have_kerning,
+            hinted: false,
         })
+    }
+
+    pub fn set_hinted(&mut self, hinted: bool) {
+        self.hinted = hinted;
     }
 
     pub fn font_index(&self) -> u32 {
@@ -172,7 +182,17 @@ impl FontFace {
                             || drawing.self_bounds(true).width(),
                             |a| Twips::new(a as i32),
                         );
-                        Some(Glyph::from_drawing(character, advance, drawing))
+                        let glyph = Glyph::from_drawing(character, advance, drawing);
+                        Some(if self.hinted {
+                            glyph.with_hinting(HintedGlyphSource::new(
+                                self.data.clone(),
+                                self.font_index,
+                                glyph_id.0 as u32,
+                                self.scale,
+                            ))
+                        } else {
+                            glyph
+                        })
                     } else {
                         let advance = Twips::new(face.glyph_hor_advance(glyph_id)? as i32);
                         // If we have advance, then this is either an image, SVG or simply missing (ie whitespace)

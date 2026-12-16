@@ -144,9 +144,16 @@ def main():
         movie, descriptor_args = descriptor_options(descriptor)
         binary = args.binary
         if binary is None:
-            binary = ROOT / 'target/release/ruffle_desktop'
-            if not binary.is_file():
-                binary = ROOT / 'target/debug/ruffle_desktop'
+            for candidate in (
+                ROOT / 'target/dist/ruffle_desktop',
+                ROOT / 'target/release/ruffle_desktop',
+                ROOT / 'target/debug/ruffle_desktop',
+            ):
+                if candidate.is_file():
+                    binary = candidate
+                    break
+            else:
+                binary = ROOT / 'target/dist/ruffle_desktop'
         binary = binary.resolve(strict=True)
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise ValueError(f'Invalid runtime executable: {binary}')

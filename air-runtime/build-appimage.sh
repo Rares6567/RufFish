@@ -2,12 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BINARY="${1:-$ROOT/target/release/ruffle_desktop}"
+BINARY="${1:-$ROOT/target/dist/ruffle_desktop}"
 OUT="${2:-$ROOT/Ruffle-AIR-x86_64.AppImage}"
 
 if [[ ! -x "$BINARY" ]]; then
-  cargo build --release -p ruffle_desktop --manifest-path "$ROOT/Cargo.toml"
-  BINARY="$ROOT/target/release/ruffle_desktop"
+  cargo build --profile dist -p ruffle_desktop --manifest-path "$ROOT/Cargo.toml"
+  BINARY="$ROOT/target/dist/ruffle_desktop"
 fi
 
 APPDIR="$(mktemp -d "${TMPDIR:-/tmp}/ruffle-air-appdir.XXXXXX")"

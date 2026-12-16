@@ -1,6 +1,7 @@
 use crate::avm1::{PropertyMap as Avm1PropertyMap, PropertyMap};
 use crate::avm2::{Class as Avm2Class, Domain as Avm2Domain};
 use crate::backend::audio::SoundHandle;
+use crate::bitmap::bitmap_data::BitmapData;
 use crate::character::Character;
 
 use crate::display_object::{Bitmap, Graphic, MorphShape, Text};
@@ -428,6 +429,8 @@ pub struct Library<'gc> {
     /// A list of the symbols associated with specific AVM2 constructor
     /// prototypes.
     avm2_class_registry: Avm2ClassRegistry<'gc>,
+
+    decoded_bitmap_cache: Vec<((SwfMovie<'gc>, CharacterId), BitmapData<'gc>)>,
 }
 
 impl<'gc> Library<'gc> {
@@ -441,7 +444,56 @@ impl<'gc> Library<'gc> {
             default_font_names: Default::default(),
             default_font_cache: Default::default(),
             avm2_class_registry: Default::default(),
+            decoded_bitmap_cache: Vec::new(),
         }
+    }
+
+    pub fn get_or_decode_bitmap_data(
+        &mut self,
+        mc: &Mutation<'gc>,
+        movie: SwfMovie<'gc>,
+        id: CharacterId,
+    ) -> Option<BitmapData<'gc>> {
+        if let Some(pos) = self
+            .decoded_bitmap_cache
+            .iter()
+            .position(|((m, cid), _)| *m == movie && *cid == id)
+        {
+            let entry = self.decoded_bitmap_cache.remove(pos);
+            let data = entry.1;
+            self.decoded_bitmap_cache.push(entry);
+            return Some(data);
+        }
+
+        let bitmap = match self
+            .movie_libraries
+            .get(movie)
+            .and_then(|lib| lib.character_by_id(id))
+        {
+            Some(Character::Bitmap(bitmap)) => bitmap,
+            _ => return None,
+        };
+
+        let decoded = bitmap.compressed().decode().ok()?;
+        let transparency = match decoded.format() {
+            ruffle_render::bitmap::BitmapFormat::Rgba => true,
+            ruffle_render::bitmap::BitmapFormat::Rgb => false,
+            _ => return None,
+        };
+        let width = decoded.width();
+        let height = decoded.height();
+        let pixels: Vec<_> = decoded
+            .as_colors()
+            .map(crate::bitmap::bitmap_data::Color::from)
+            .collect();
+        let bitmap_data = BitmapData::new_with_pixels(mc, width, height, transparency, pixels);
+
+        const MAX_CACHED_BITMAPS: usize = 4;
+        if self.decoded_bitmap_cache.len() >= MAX_CACHED_BITMAPS {
+            self.decoded_bitmap_cache.remove(0);
+        }
+        self.decoded_bitmap_cache.push(((movie, id), bitmap_data));
+        Some(bitmap_data)
     }
 
     pub fn library_for_movie(&self, movie: SwfMovie<'gc>) -> Option<&MovieLibrary<'gc>> {

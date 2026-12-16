@@ -5,6 +5,7 @@ mod font_like;
 mod font_renderer;
 mod font_set;
 mod glyph;
+mod hinted;
 mod text_render_settings;
 
 pub use atlas::{FontAtlas, FontAtlasGlyph, FontAtlases};
@@ -328,7 +329,8 @@ impl<'gc> Font<'gc> {
         font_index: u32,
         font_type: FontType,
     ) -> Result<Font<'gc>, ttf_parser::FaceParsingError> {
-        let face = FontFace::new(data, font_index)?;
+        let mut face = FontFace::new(data, font_index)?;
+        face.set_hinted(font_type.is_device());
         let metrics = face.metrics();
 
         Ok(Font(Gc::new(

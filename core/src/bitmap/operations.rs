@@ -8,13 +8,16 @@ use crate::bitmap::bitmap_data::{
 };
 use crate::bitmap::turbulence::Turbulence;
 use crate::context::{RenderContext, UpdateContext};
-use crate::display_object::{RenderOptions, TDisplayObject};
+use crate::display_object::{
+    DisplayObject, RenderOptions, TDisplayObject, TDisplayObjectContainer,
+};
 use gc_arena::Mutation;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, ImageError};
 use ruffle_render::backend::RenderBackend;
 use ruffle_render::bitmap::{PixelRegion, PixelSnapping};
+use ruffle_render::blend::ExtendedBlendMode;
 use ruffle_render::commands::{CommandHandler, CommandList, RenderBlendMode};
 use ruffle_render::filters::Filter;
 use ruffle_render::matrix::Matrix;
@@ -1374,6 +1377,96 @@ fn blend_and_transform<'gc>(
     dest.set_cpu_dirty(context.gc(), dest_region);
 }
 
+fn resolve_display_object_cpu_bitmap<'gc>(
+    context: &mut UpdateContext<'gc>,
+    object: DisplayObject<'gc>,
+    is_root: bool,
+    mut matrix: Matrix,
+    mut color_transform: ColorTransform,
+    depth: usize,
+) -> Option<(BitmapData<'gc>, PixelRegion, Matrix, ColorTransform)> {
+    if depth > 8 {
+        return None;
+    }
+    if object.maskee().is_some()
+        || object.masker().is_some()
+        || object.scroll_rect().is_some()
+        || object.opaque_background().is_some()
+        || !object.filters().is_empty()
+    {
+        return None;
+    }
+
+    let obj_blend = object.blend_mode();
+    if obj_blend != ExtendedBlendMode::Normal && obj_blend != ExtendedBlendMode::Layer {
+        return None;
+    }
+
+    if !is_root {
+        let base = object.base();
+        if base.perspective_projection().is_some() || object.z() != 0.0 {
+            return None;
+        }
+        matrix *= base.matrix();
+        color_transform *= base.color_transform();
+    }
+
+    match object {
+        DisplayObject::Bitmap(bmp) => {
+            let data = bmp.bitmap_data();
+            Some((
+                data,
+                PixelRegion::for_whole_size(data.width(), data.height()),
+                matrix,
+                color_transform,
+            ))
+        }
+        DisplayObject::Graphic(gfx) => {
+            let fill = gfx.simple_bitmap_fill()?;
+            let data = context.library.get_or_decode_bitmap_data(
+                context.gc(),
+                fill.movie,
+                fill.bitmap_id,
+            )?;
+            if fill.source_region.x_max > data.width() || fill.source_region.y_max > data.height() {
+                return None;
+            }
+            matrix *= Matrix::translate(
+                Twips::from_pixels_i32(fill.dest_offset_x),
+                Twips::from_pixels_i32(fill.dest_offset_y),
+            );
+            Some((data, fill.source_region, matrix, color_transform))
+        }
+        DisplayObject::MovieClip(mc) => {
+            if mc.drawing().is_some() {
+                return None;
+            }
+            let mut single_child: Option<DisplayObject<'gc>> = None;
+            for child in mc.iter_render_list() {
+                if child.clip_depth() > 0 && child.allow_as_mask() {
+                    return None;
+                }
+                if child.visible() && child.maskee().is_none() {
+                    if single_child.is_some() {
+                        return None;
+                    }
+                    single_child = Some(child);
+                }
+            }
+            let child = single_child?;
+            resolve_display_object_cpu_bitmap(
+                context,
+                child,
+                false,
+                matrix,
+                color_transform,
+                depth + 1,
+            )
+        }
+        _ => None,
+    }
+}
+
 #[expect(clippy::too_many_arguments)]
 pub fn draw<'gc>(
     context: &mut UpdateContext<'gc>,
@@ -1462,6 +1555,82 @@ pub fn draw<'gc>(
                         dest_region,
                         source.transparency(), // If transparent source, blend the pixels. Otherwise they'll be 0xFF alpha and nothing to blend.
                     );
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if (blend_mode == BlendMode::Normal || blend_mode == BlendMode::Layer)
+        && std::env::var_os("RUFFLE_NO_DRAW_FASTPATH").is_none()
+        && transform.perspective_projection.is_none()
+        && transform.tz == 0.0
+        && target.can_read(PixelRegion::for_whole_size(target.width(), target.height()))
+    {
+        if let IBitmapDrawable::DisplayObject(object) = &source
+            && let Some((src_data, mut source_region, final_matrix, final_ct)) =
+                resolve_display_object_cpu_bitmap(
+                    context,
+                    *object,
+                    true,
+                    transform.matrix,
+                    transform.color_transform,
+                    0,
+                )
+            && final_matrix.a == 1.0
+            && final_matrix.b == 0.0
+            && final_matrix.c == 0.0
+            && final_matrix.d == 1.0
+            && final_matrix.tx.get() % 20 == 0
+            && final_matrix.ty.get() % 20 == 0
+        {
+            let mut dest_region = PixelRegion::for_whole_size(target.width(), target.height());
+            let tx = final_matrix.tx.get() / 20;
+            let ty = final_matrix.ty.get() / 20;
+
+            let (cx, cy, cw, ch) = if let Some(clip_rect) = &clip_rect {
+                (
+                    clip_rect.x_min.to_pixels().floor() as i32,
+                    clip_rect.y_min.to_pixels().floor() as i32,
+                    clip_rect.width().to_pixels().ceil() as i32,
+                    clip_rect.height().to_pixels().ceil() as i32,
+                )
+            } else {
+                (0, 0, target.width() as i32, target.height() as i32)
+            };
+
+            let src_origin_x = source_region.x_min as i32 + (cx - tx);
+            let src_origin_y = source_region.y_min as i32 + (cy - ty);
+
+            dest_region.clamp_with_intersection(
+                (cx, cy),
+                (src_origin_x, src_origin_y),
+                (cw, ch),
+                &mut source_region,
+            );
+
+            if src_data.can_read(source_region) {
+                if dest_region.width() > 0 && dest_region.height() > 0 {
+                    if final_ct != ColorTransform::default() {
+                        blend_and_transform(
+                            context,
+                            src_data,
+                            target,
+                            source_region,
+                            dest_region,
+                            &final_ct,
+                        );
+                    } else {
+                        copy_on_cpu(
+                            context.gc(),
+                            context.renderer,
+                            src_data,
+                            target,
+                            source_region,
+                            dest_region,
+                            src_data.transparency(),
+                        );
+                    }
                 }
                 return Ok(());
             }
