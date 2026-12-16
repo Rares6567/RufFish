@@ -28,7 +28,7 @@ package {
         private const MESSAGE:String = "loopback snowman \u2603";
 
         public function WebSocketSmoke() {
-            if (DNSResolver.isSupported || EncryptedLocalStore.isSupported) {
+            if (DNSResolver.isSupported) {
                 throw new Error("Advertised an unavailable AIR service");
             }
             checkApplicationStorage();
@@ -44,6 +44,7 @@ package {
             }
             var params:Object = loaderInfo.parameters;
             checkSharedObjectStorage(uint(params.launchIndex));
+            checkEncryptedLocalStore(uint(params.launchIndex));
             if (params.mode == "echo") {
                 for (var index:uint = 0; index < 12; index++) {
                     loadCatalog(params.port, index);
@@ -187,6 +188,30 @@ package {
                 throw error;
             }
             throw new Error("SharedObject allowed path traversal");
+        }
+
+        private function checkEncryptedLocalStore(launchIndex:uint):void {
+            if (!EncryptedLocalStore.isSupported) {
+                throw new Error("EncryptedLocalStore should be supported");
+            }
+            var previous:ByteArray = EncryptedLocalStore.getItem("smoke_token");
+            if (launchIndex == 0) {
+                if (previous != null) {
+                    throw new Error("Unexpected initial EncryptedLocalStore item");
+                }
+            } else if (previous == null || previous.readUTFBytes(previous.bytesAvailable) != "saved-token") {
+                throw new Error("EncryptedLocalStore did not persist across launches");
+            }
+            var payload:ByteArray = new ByteArray();
+            payload.writeUTFBytes("saved-token");
+            EncryptedLocalStore.setItem("smoke_token", payload);
+            var temp:ByteArray = new ByteArray();
+            temp.writeUTFBytes("temp");
+            EncryptedLocalStore.setItem("smoke_temp", temp);
+            EncryptedLocalStore.removeItem("smoke_temp");
+            if (EncryptedLocalStore.getItem("smoke_temp") != null) {
+                throw new Error("EncryptedLocalStore did not remove item");
+            }
         }
 
         private function checkNestedHitTest():void {

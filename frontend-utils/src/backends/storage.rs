@@ -1,6 +1,5 @@
 use ruffle_core::backend::storage::StorageBackend;
 use std::fs;
-use std::fs::File;
 use std::io::Write;
 use std::path::{Component, PathBuf};
 
@@ -74,8 +73,25 @@ impl StorageBackend for DiskStorageBackend {
             return false;
         }
 
-        match File::create(path) {
+        let restricted = name.starts_with("@air-els-v1/");
+        let open_result = {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            if restricted {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(&path)
+        };
+
+        match open_result {
             Ok(mut file) => {
+                #[cfg(unix)]
+                if restricted {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+                }
                 if let Err(r) = file.write_all(value) {
                     tracing::warn!("Unable to write file content {:?}", r);
                     false

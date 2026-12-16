@@ -130,6 +130,7 @@ def main():
                         help='initial rendering quality (default: high)')
     parser.add_argument('--graphics', choices=['vulkan', 'gl'], help='preferred graphics backend')
     parser.add_argument('--power', choices=['low', 'high'], help='preferred GPU power profile')
+    parser.add_argument('--ask-network', action='store_true', help='prompt before allowing TCP/WebSocket connections')
     parser.add_argument('--offline', action='store_true', help='disable network access and keep app state in memory')
     parser.add_argument('--check', action='store_true', help='validate the descriptor and executable without launching')
     args = parser.parse_args()
@@ -169,7 +170,8 @@ def main():
                            '--filesystem-access-mode', 'deny', '--config', state + '/config',
                            '--cache-directory', state + '/cache', '--save-directory', state + '/save']
                 return subprocess.run([unshare, '-Urn', '--', *command, *options, str(movie)]).returncode
-        os.execv(binary, [*command, '--tcp-connections', 'ask', str(movie)])
+        tcp_mode = 'ask' if args.ask_network else 'allow'
+        os.execv(binary, [*command, '--tcp-connections', tcp_mode, str(movie)])
     except (OSError, ValueError, ET.ParseError) as error:
         print(f'Launch AIR: {error}', file=sys.stderr)
         return 1
